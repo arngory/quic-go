@@ -17,7 +17,8 @@ const minRingBufferSize = 8
 // capacity: a connection that sends a few packets holds a few entries.
 // It shrinks as it empties: when a PopFront leaves it less than a quarter
 // full, to the smallest power of two that is at least twice its length (half
-// its capacity), but not below minRingBufferSize; Clear makes it that small.
+// its capacity), but not below minRingBufferSize; Clear gives the ring back
+// altogether.
 // A connection keeps what a download made it hold only while the download
 // lasts (fork: FORK.md, section 2). Between growing when full and shrinking
 // below a quarter there is room for half a capacity of pushes and a quarter
@@ -149,13 +150,9 @@ func (r *RingBuffer[T]) resize(newSize int) {
 }
 
 // Clear removes all elements.
-// fork: and gives back a ring larger than minRingBufferSize, as PopFront
-// would when it empties the buffer (FORK.md, section 2).
+// fork: and gives back the ring, to be allocated again on the next PushBack
+// (FORK.md, section 2).
 func (r *RingBuffer[T]) Clear() {
-	if len(r.ring) > minRingBufferSize {
-		r.ring = make([]T, minRingBufferSize)
-	} else {
-		clear(r.ring)
-	}
+	r.ring = nil
 	r.headPos, r.tailPos, r.full = 0, 0, false
 }

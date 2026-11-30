@@ -44,9 +44,9 @@ func TestSenderHeap(t *testing.T) {
 // in flight, quic-go's MaxCongestionWindowPackets, grow its queue to 16384
 // entries. Once they are acknowledged the queue gives the memory back. Before
 // it shrank, a sender held about 1440000 bytes after this (the queue's
-// 16384 × 88 = 1441792 and the sender); now 1712 (Go 1.26, amd64): the fresh
-// sender's 1008 and the queue's 8 × 88. The heap is noisy at this scale: runs
-// measure from -1100 to 2100, hence the bound of 16 KiB.
+// 16384 × 88 = 1441792 and the sender); now 1008 (Go 1.26, amd64), as a fresh
+// sender: the queue lets go of its ring when it empties. The heap is noisy at
+// this scale: runs measure from -1700 to 1000, hence the bound of 16 KiB.
 func TestSenderHeapAfterDownload(t *testing.T) {
 	const (
 		n          = 16
@@ -92,13 +92,14 @@ func TestSenderHeapAfterDownload(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	runtime.KeepAlive(senders)
+	runtime.KeepAlive(acked)
 	perSender := (int64(after.HeapAlloc) - int64(before.HeapAlloc)) / n
 	t.Logf("%d bytes retained per sender", perSender)
 	require.LessOrEqual(t, perSender, int64(16<<10))
 	for _, s := range senders {
 		sampler := s.(*bbrSender).sampler
-		require.Len(t, sampler.connectionStateMap.entries.ring, minRingBufferSize)
-		require.Empty(t, sampler.a0Candidates.ring)
+		require.Nil(t, sampler.connectionStateMap.entries.ring)
+		require.Nil(t, sampler.a0Candidates.ring)
 	}
 }
 
@@ -219,10 +220,10 @@ func TestRingBufferShrinks(t *testing.T) {
 	}
 	check(true)
 
-	// Clear gives the ring back too
+	// Clear gives the ring back
 	r.Clear()
 	require.True(t, r.Empty())
-	require.Len(t, r.ring, minRingBufferSize)
+	require.Nil(t, r.ring)
 	head = next
 	push()
 	check(true)
