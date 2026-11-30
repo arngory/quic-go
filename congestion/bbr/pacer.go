@@ -67,7 +67,8 @@ func (p *Pacer) Budget(now monotime.Time) congestion.ByteCount {
 
 func (p *Pacer) maxBurstSize() congestion.ByteCount {
 	return max(
-		congestion.ByteCount((congestion.MinPacingDelay+time.Millisecond).Nanoseconds())*p.getBandwidth()/1e9,
+		// fork: in 128 bits, as Budget
+		congestion.ByteCount(mulDiv(uint64(congestion.MinPacingDelay+time.Millisecond), uint64(p.getBandwidth()), 1e9)),
 		maxBurstPackets*p.maxDatagramSize,
 	)
 }

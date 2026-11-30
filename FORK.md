@@ -211,7 +211,17 @@ three are bugs of Clash.Meta's port, which sing-quic and Hysteria carry as they 
 - The pacer's budget: bytes per second times nanoseconds since the last packet, which overflows after 147 s idle at
   500 Mbit/s into any value; sing-quic's guard caught only negative ones. One that came out below a packet left the
   connection without budget while `TimeUntilSend` said it could send, so its run loop spun until the product wrapped
-  past it. Now in 128 bits, and a full burst after a long idle, as quic-go's own pacer (`timeScaledBandwidth`).
+  past it. Now in 128 bits, and a full burst after a long idle, as quic-go's own pacer (`timeScaledBandwidth`). Its
+  burst size (2 ms at the rate) is the same product, overflowing only from 4.6 TB/s; in 128 bits as well.
+
+And one of the wiring, not of the arithmetic:
+
+- A negative RTT sample. The sampler took `ackTime - sentTime` of each acknowledged packet as an RTT sample, and
+  quic-go gives the event the receive time of the packet that carried the ACK. A packet sent while that packet
+  waited to be processed has a later send time than the ACK's receive time; if the ACK acknowledges it, the sample
+  is negative, and `maybeUpdateMinRtt` keeps it as the min RTT for 10 s (a negative BDP: the window at its minimum).
+  Now only a positive sample counts, as quic-go's `RTTStats` drops a non-positive one. `TestNegativeRTTSample`: the
+  min RTT was -5 ms before the fix.
 
 What it found and left as it is:
 
@@ -239,7 +249,8 @@ What it found and left as it is:
   BBR had 98.4 (no loss), 98.1, 98.6 and 97.2–97.3 Mbit/s, the smoothed RTT without loss at most 52.4 ms (the bound
   is 100), and NewReno 9.7–17.4, 72.7–96.6 and 2.5–3.5: the thresholds are BBR over 90 Mbit/s, and over 3 times,
   1 time and 10 times NewReno's.
-- `congestion/bbr/overflow_test.go`: the overflows the review found.
+- `congestion/bbr/overflow_test.go`: what the review found, below: the overflows (with `mulDiv`'s saturation and the
+  pacer's burst), the ack height after a pause, a negative RTT sample.
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.
 

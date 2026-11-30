@@ -825,7 +825,13 @@ func (b *bandwidthSampler) onPacketAcknowledged(ackTime monotime.Time, packetNum
 	// Note: this sample does not account for delayed acknowledgement time.  This
 	// means that the RTT measurements here can be artificially high, especially
 	// on low bandwidth connections.
-	sample.rtt = ackTime.Sub(sentPacketPointer.sentTime)
+	// fork: only a positive one. quic-go takes the receive time of the packet
+	// that carried the ACK as the event's time, which can be earlier than the
+	// send time of a packet the ACK acknowledges, sent while the packet was
+	// waiting to be processed; quic-go's RTTStats drops such a sample too.
+	if rtt := ackTime.Sub(sentPacketPointer.sentTime); rtt > 0 {
+		sample.rtt = rtt
+	}
 	sample.sendRate = sendRate
 	sentPacketToSendTimeState(sentPacketPointer, &sample.stateAtSend)
 
