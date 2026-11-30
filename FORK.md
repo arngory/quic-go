@@ -302,8 +302,10 @@ and PROBE_RTTs interleave; 40 s does not show where it settles.
   (gitleaks, rules in `.gitleaks.toml`, findings that are no secret in `.gitleaksignore`). Both take the pull
   request's own commits (its first parents), not upstream's, whose `(#NNNN)` are upstream's own links. A pull request
   that changes the checks themselves is merged by the owner.
-- **Kept as upstream has them**, on every push and pull request: `unit.yml` (Linux, Windows, macOS; Go 1.26 and 1.27;
-  race on Linux), `integration.yml`, `lint.yml` (golangci-lint, `go mod tidy`, `go fix`, the code generators,
+- **Kept as upstream has them**, on every push and pull request, but without macOS: `unit.yml` (Linux and Windows;
+  Go 1.26 and 1.27; race on Linux), `integration.yml` (Linux and Windows). macOS is deferred (raycontrol's owner,
+  2026-11-30): its runners keep not showing up for these repositories, and a job left queued or cancelled marks pull
+  requests red with nothing failing; put `macos` back in both matrices when they are reliable. Then: `lint.yml` (golangci-lint, `go mod tidy`, `go fix`, the code generators,
   gcassert, govulncheck on pull requests), `cross-compile.yml`, and `govulncheck.yml` (scheduled: GitHub runs no
   schedule in a fork until it is turned on). Their Codecov uploads are off (`if: false`): the fork has no Codecov
   token.

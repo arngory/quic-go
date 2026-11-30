@@ -17,9 +17,7 @@ jobs:
           - os: "windows"
             go: "1.27.x"
             race: false
-          - os: "macos"
-            go: "1.27.x"
-            race: false
+          # fork: macOS deferred (FORK.md, CI): its runners keep not showing up.
     runs-on: ${{ fromJSON(vars[format('INTEGRATION_RUNNER_{0}', matrix.os)] || format('"{0}-latest"', matrix.os)) }}
     timeout-minutes: 30
     defaults:
