@@ -1,3 +1,6 @@
+// Part of package bbr, licensed under the GNU General Public License, version 3;
+// see LICENSE.
+
 package bbr
 
 // fork: what the review of the port found to overflow (FORK.md, section 2).

@@ -10,6 +10,6 @@
 // section 2, has what was changed in the port and what its review found.
 //
 // Unlike the rest of quic-go (MIT), this package is licensed under the GNU
-// General Public License, version 3 or later (LICENSE; quiche's own notice is in
+// General Public License, version 3 (LICENSE; quiche's own notice is in
 // LICENSE.quiche): a program that imports it is bound by the GPL.
 package bbr

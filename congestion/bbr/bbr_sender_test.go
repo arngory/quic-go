@@ -1,9 +1,32 @@
-package bbr
-
 // The two SetMaxDatagramSize tests are from Hysteria (github.com/apernet/hysteria,
-// core/internal/congestion/bbr/bbr_sender_test.go, at 383bf22f), Copyright 2023
-// Toby, MIT License; sing-quic, where this BBR is from, has no tests. The others
-// are the fork's (FORK.md, section 2).
+// core/internal/congestion/bbr/bbr_sender_test.go, at 383bf22f), under its
+// license:
+//
+// Copyright 2023 Toby
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+// sing-quic, where this BBR is from, has no tests. The others are the fork's
+// (FORK.md, section 2); as the rest of the file, they are part of package bbr,
+// licensed under the GNU General Public License, version 3 (see LICENSE).
+
+package bbr
 
 import (
 	"testing"

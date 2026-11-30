@@ -138,9 +138,12 @@ Hysteria2 run on sagernet/quic-go. Ported from sing-quic at `ffca1ff8` (2026-11-
 `third_party/sing-quic` does not yet). Hysteria (apernet/hysteria, MIT) carries a sibling of the same code, from which
 sing-quic synced its last fixes; sing-quic's copy is the one wired to the event model of section 1, so it is the base.
 
-**License:** `congestion/bbr` is GPL-3.0-or-later (`congestion/bbr/LICENSE`, with quiche's notice in
-`congestion/bbr/LICENSE.quiche`); the rest of the fork stays MIT. A program that imports `congestion/bbr` is bound by
-the GPL. raycontrol is GPL-3.0, so it may; anything else that would take the fork has to know. Each file says where it
+**License:** `congestion/bbr` is GPL-3.0 (`congestion/bbr/LICENSE`, with quiche's notice in
+`congestion/bbr/LICENSE.quiche`); the rest of the fork stays MIT. Version 3, not "3 or later": sing-quic offers its
+code under 3 or any later version, but Clash.Meta, which the code comes from, says "released under the GPL-3.0
+license" (its README; its LICENSE is the GPL's text, and the files of `congestion_v2` carry no notice), with no "or
+later". 3 only is the safer reading of the two. A program that imports `congestion/bbr` is bound
+by the GPL. raycontrol is GPL-3.0, so it may; anything else that would take the fork has to know. Each file says where it
 is from.
 
 ### Files
@@ -252,6 +255,8 @@ What it found and left as it is:
   1 time and 10 times NewReno's.
 - `congestion/bbr/overflow_test.go`: what the review found, below: the overflows (with `mulDiv`'s saturation and the
   pacer's burst), the ack height after a pause, a negative RTT sample.
+- The test files carry the package's license; `bbr_sender_test.go` also carries Hysteria's MIT notice in full for
+  its two tests.
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.
 

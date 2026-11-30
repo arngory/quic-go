@@ -3,8 +3,9 @@
 // <contact-sagernet@sekai.icu>, which took it from Clash.Meta
 // (github.com/MetaCubeX/mihomo, transport/tuic/congestion_v2), a port of
 // Google's quiche (BSD-3-Clause, LICENSE.quiche). Licensed under the GNU
-// General Public License, version 3 or (at your option) any later version;
-// see LICENSE. FORK.md, section 2, lists what was changed in the port.
+// General Public License, version 3 (Clash.Meta's "GPL-3.0"; sing-quic's own
+// terms add "or any later version"); see LICENSE. FORK.md, section 2, lists
+// what was changed in the port.
 
 package bbr
 

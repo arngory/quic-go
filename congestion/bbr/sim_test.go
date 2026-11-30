@@ -1,3 +1,6 @@
+// Part of package bbr, licensed under the GNU General Public License, version 3;
+// see LICENSE.
+
 package bbr
 
 // fork: BBR, and quic-go's NewReno beside it, on a simulated bottleneck link with
