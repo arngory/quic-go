@@ -248,9 +248,9 @@ What it found and left as it is:
 The decisive test, as raycontrol's speed-v1.md, 2.2 measured the collapse: 2026-11-30, on raycontrol's test node CZ
 (1 vCPU), two network namespaces joined by a veth, netem on both ends (half the RTT each way, the loss each way,
 500 Mbit/s, `limit 100000`), TCP with the kernel's BBR in the namespaces. One download from a server in one namespace
-to a client in the other, 30 s, Mbit/s each second: the bench is a one-file program (TCP, or QUIC with h3serve's
-settings: 1252-byte packets, no PMTUD, windows up to 6/15 MiB; `-cc reno|bbr` sets `Config.CongestionControl` on the
-server), built against this branch at `8b893f08`. QUIC NewReno is upstream's behaviour (the option unset).
+to a client in the other, 30 s, Mbit/s each second: the bench is a one-file program (TCP, or QUIC set as h3serve is
+but for 2 bytes: 1252-byte packets, where h3serve has 1250 over IPv4 and 1230 over IPv6; no PMTUD; windows up to
+6/15 MiB; `-cc reno|bbr` sets `Config.CongestionControl` on the server), built against this branch at `8b893f08`. QUIC NewReno is upstream's behaviour (the option unset).
 
 | RTT, loss | TCP BBR | QUIC NewReno (upstream) | QUIC BBR (this fork) |
 |---|---|---|---|
