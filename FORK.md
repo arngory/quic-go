@@ -143,8 +143,8 @@ sing-quic synced its last fixes; sing-quic's copy is the one wired to the event 
 code under 3 or any later version, but Clash.Meta, which the code comes from, says "released under the GPL-3.0
 license" (its README; its LICENSE is the GPL's text, and the files of `congestion_v2` carry no notice), with no "or
 later". 3 only is the safer reading of the two. A program that imports `congestion/bbr` is bound
-by the GPL. raycontrol is GPL-3.0, so it may; anything else that would take the fork has to know. Each file says where it
-is from.
+by the GPL. raycontrol is GPL-3.0, so it may; anything else that would take the fork has to know. Each file says
+where it is from.
 
 ### Files
 
@@ -267,7 +267,8 @@ The decisive test, as raycontrol's speed-v1.md, 2.2 measured the collapse: 2026-
 500 Mbit/s, `limit 100000`), TCP with the kernel's BBR in the namespaces. One download from a server in one namespace
 to a client in the other, 30 s, Mbit/s each second: the bench is a one-file program (TCP, or QUIC set as h3serve is
 but for 2 bytes: 1252-byte packets, where h3serve has 1250 over IPv4 and 1230 over IPv6; no PMTUD; windows up to
-6/15 MiB; `-cc reno|bbr` sets `Config.CongestionControl` on the server), built against this branch at `8b893f08`. QUIC NewReno is upstream's behaviour (the option unset).
+6/15 MiB; `-cc reno|bbr` sets `Config.CongestionControl` on the server), built against this branch at `8b893f08`.
+QUIC NewReno is upstream's behaviour (the option unset).
 
 | RTT, loss | TCP BBR | QUIC NewReno (upstream) | QUIC BBR (this fork) |
 |---|---|---|---|
