@@ -1,4 +1,4 @@
-"""Bare issue references in the commits a change brings (CONTRIBUTING.md, «Сообщения коммитов»).
+"""Bare issue references in the commits a change brings (FORK.md, "CI").
 
 GitHub links a bare #N in a commit message to an issue, and in a fork with its issues off to the parent's: Niko's
 commits on its task 148 showed up in MatsuriDayo/NekoBoxForAndroid's issue 148. owner/repo#N links where it says,
@@ -53,7 +53,7 @@ def main():
     for line in found:
         print(line)
     if found:
-        print("bare references: write owner/repo#N, or «задача N» (CONTRIBUTING.md)", file=sys.stderr)
+        print('bare references: write owner/repo#N, or «задача N» (FORK.md, "CI")', file=sys.stderr)
         sys.exit(1)
 
 
