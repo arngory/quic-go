@@ -307,8 +307,8 @@ and PROBE_RTTs interleave; 40 s does not show where it settles.
   2026-11-30): its runners keep not showing up for these repositories, and a job left queued or cancelled marks pull
   requests red with nothing failing; put `macos` back in both matrices when they are reliable. Then `lint.yml`
   (golangci-lint, `go mod tidy`, `go fix`, the code generators, gcassert, govulncheck on pull requests),
-  `cross-compile.yml`, and `govulncheck.yml` (scheduled: GitHub runs no schedule in a fork until it is turned on). Their Codecov uploads are off (`if: false`): the fork has no Codecov
-  token.
+  `cross-compile.yml`, and `govulncheck.yml` (scheduled: GitHub runs no schedule in a fork until it is turned on).
+  Their Codecov uploads are off (`if: false`): the fork has no Codecov token.
 - **Off, by hand only** (their triggers commented out, `workflow_dispatch` left; put the triggers back to turn one
   on): `build-interop-docker.yml` (pushes quic-go's interop image to Docker Hub), `clusterfuzz-coverage.yml`,
   `clusterfuzz-lite-batch.yml`, `clusterfuzz-lite-pr.yml`, `clusterfuzz-lite-prune.yml` (upstream's OSS-Fuzz and
