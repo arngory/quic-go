@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	congestionapi "github.com/quic-go/quic-go/congestion"
 	"github.com/quic-go/quic-go/internal/congestion"
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
@@ -113,6 +114,9 @@ type sentPacketHandler struct {
 	bytesInFlight protocol.ByteCount
 
 	congestion congestion.SendAlgorithmWithDebugInfos
+	// fork: the application's controller, also in congestion, if it set one
+	newPlugged congestionapi.NewFunc
+	plugged    *pluggedCongestion
 	rttStats   *utils.RTTStats
 	connStats  *utils.ConnectionStats
 
@@ -149,18 +153,10 @@ func NewSentPacketHandler(
 	enableECN bool,
 	ignorePacketsBelow func(protocol.PacketNumber),
 	pers protocol.Perspective,
+	newCongestion congestionapi.NewFunc, // fork: nil for NewReno
 	qlogger qlogwriter.Recorder,
 	logger utils.Logger,
 ) SentPacketHandler {
-	congestion := congestion.NewCubicSender(
-		congestion.DefaultClock{},
-		rttStats,
-		connStats,
-		initialMaxDatagramSize,
-		true, // use Reno
-		qlogger,
-	)
-
 	h := &sentPacketHandler{
 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
 		peerAddressValidated:           pers == protocol.PerspectiveClient || clientAddressValidated,
@@ -178,18 +174,79 @@ func NewSentPacketHandler(
 		lostPackets:        *newLostPacketTracker(),
 		rttStats:           rttStats,
 		connStats:          connStats,
-		congestion:         congestion,
+		newPlugged:         newCongestion,
 		ignorePacketsBelow: ignorePacketsBelow,
 		perspective:        pers,
 		qlogger:            qlogger,
 		logger:             logger,
 	}
-	if enableECN {
+	h.setCongestion(initialMaxDatagramSize, initialPN)
+	// fork: a plugged controller has no signal for ECN-CE, so there are no ECN marks to react to
+	if enableECN && h.plugged == nil {
 		h.enableECN = true
 		h.ecnTracker = newECNTracker(logger, qlogger)
 	}
 	h.qlogRecoveryParametersSet(true)
 	return h
+}
+
+// setCongestion makes the connection's congestion controller: NewReno, or the
+// application's if it set one (fork). firstPN is the first packet number the
+// controller is told about.
+func (h *sentPacketHandler) setCongestion(initialMaxDatagramSize protocol.ByteCount, firstPN protocol.PacketNumber) {
+	if h.newPlugged != nil {
+		h.plugged = newPluggedCongestion(h.newPlugged, h.rttStats, h.connStats, initialMaxDatagramSize, firstPN)
+		h.congestion = h.plugged
+		return
+	}
+	h.congestion = congestion.NewCubicSender(
+		congestion.DefaultClock{},
+		h.rttStats,
+		h.connStats,
+		initialMaxDatagramSize,
+		true, // use Reno
+		h.qlogger,
+	)
+}
+
+// endCongestionEvent reports what an ACK, or the loss timer, acknowledged and
+// declared lost to a plugged controller, if there is one (fork).
+func (h *sentPacketHandler) endCongestionEvent(eventTime monotime.Time, priorInFlight protocol.ByteCount) {
+	if h.plugged == nil || !h.plugged.hasEvent() {
+		return
+	}
+	leastUnacked := h.plugged.nextPacketNumber
+	for pn, p := range h.hist.Packets() {
+		if p.includedInBytesInFlight && h.plugged.reports(pn) {
+			leastUnacked = pn
+			break
+		}
+	}
+	h.plugged.endEvent(eventTime, priorInFlight, h.bytesInFlight, leastUnacked)
+}
+
+// neuterPacket tells a plugged controller about a packet that leaves the bytes
+// in flight without being acknowledged or lost (fork). Call it before
+// removeFromBytesInFlight.
+func (h *sentPacketHandler) neuterPacket(pn protocol.PacketNumber, p *packet) {
+	if h.plugged != nil && p.includedInBytesInFlight {
+		h.plugged.OnPacketNeutered(pn)
+	}
+}
+
+// UpdateAppLimited is called after every attempt to send, with whether the
+// connection still has data to send, if a plugged controller is set (fork).
+// With none, while the controller and the pacer would let it send, the
+// connection is application-limited.
+func (h *sentPacketHandler) UpdateAppLimited(now monotime.Time, hasPendingData bool) {
+	if h.plugged == nil {
+		return
+	}
+	if hasPendingData || h.SendMode(now) != SendAny {
+		h.plugged.appLimitedSince = 0
+	} else if h.plugged.appLimitedSince.IsZero() {
+		h.plugged.appLimitedSince = now
+	}
 }
 
 func (h *sentPacketHandler) qlogRecoveryParametersSet(initial bool) {
@@ -249,6 +306,7 @@ func (h *sentPacketHandler) DropPackets(encLevel protocol.EncryptionLevel, now m
 		if p.EncryptionLevel != encLevel {
 			continue
 		}
+		h.neuterPacket(pn, p) // fork
 		h.removeFromBytesInFlight(p)
 		h.hist.Remove(pn)
 	}
@@ -507,6 +565,7 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 		h.congestion.OnSpuriousLoss(pn)
 	}
 	if len(ackedPackets) == 0 {
+		h.endCongestionEvent(rcvTime, priorInFlight) // fork
 		if len(spuriousLosses) > 0 && h.qlogger != nil {
 			h.qlogMetricsUpdated()
 		}
@@ -529,6 +588,7 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 			putPacket(p.packet)
 		}
 	}
+	h.endCongestionEvent(rcvTime, priorInFlight) // fork
 
 	// After this point, we must not use ackedPackets any longer!
 	// We've already returned the buffers.
@@ -976,6 +1036,8 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 				h.queueFramesForRetransmission(p)
 				if !p.IsPathMTUProbePacket {
 					h.congestion.OnCongestionEvent(pn, p.Length, priorInFlight)
+				} else if h.plugged != nil { // fork: not a congestion signal
+					h.plugged.OnPacketNeutered(pn)
 				}
 				if encLevel == protocol.Encryption1RTT && h.ecnTracker != nil {
 					h.ecnTracker.LostPacket(pn)
@@ -1012,7 +1074,9 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 			})
 		}
 		// Early retransmit or time loss detection
+		priorInFlight := h.bytesInFlight
 		h.detectLostPackets(now, encLevel)
+		h.endCongestionEvent(now, priorInFlight) // fork
 		return nil
 	}
 
@@ -1168,6 +1232,7 @@ func (h *sentPacketHandler) QueueProbePacket(space protocol.PacketNumberSpace) b
 	// Keep track of acknowledged frames instead.
 	// Call DeclareLost before queueFramesForRetransmission, which clears the packet's frames.
 	h.hist.DeclareLost(pn)
+	h.neuterPacket(pn, p) // fork: neither acknowledged nor lost, as quiche's retransmitted crypto packets
 	h.removeFromBytesInFlight(p)
 	h.queueFramesForRetransmission(p)
 	return true
@@ -1195,7 +1260,8 @@ func (h *sentPacketHandler) ResetForRetry(now monotime.Time) {
 	h.bytesInFlight = 0
 	var firstPacketSendTime monotime.Time
 	// Only Initial and 0-RTT packets can have been sent before a Retry.
-	for _, p := range h.hist.Packets() {
+	for pn, p := range h.hist.Packets() {
+		h.neuterPacket(pn, p) // fork
 		if p.EncryptionLevel == protocol.EncryptionInitial && firstPacketSendTime.IsZero() {
 			firstPacketSendTime = p.SendTime
 		}
@@ -1255,14 +1321,12 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	for pn := range h.hist.PathProbes() {
 		h.hist.RemovePathProbe(pn)
 	}
-	h.congestion = congestion.NewCubicSender(
-		congestion.DefaultClock{},
-		h.rttStats,
-		h.connStats,
-		initialMaxDatagramSize,
-		true, // use Reno
-		h.qlogger,
-	)
+	// fork: a plugged controller is made anew too, and told about the packets from here on
+	var firstPN protocol.PacketNumber
+	if h.plugged != nil {
+		firstPN = h.plugged.nextPacketNumber
+	}
+	h.setCongestion(initialMaxDatagramSize, firstPN)
 	h.qlogRecoveryParametersSet(true)
 	h.setLossDetectionTimer(now)
 }
