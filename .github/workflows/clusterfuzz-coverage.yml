@@ -1,7 +1,11 @@
 name: ClusterFuzz coverage
+# fork: off in arngory/quic-go, by hand only (FORK.md, "CI"): it needs upstream's OSS-Fuzz and Codecov credentials.
+# Upstream's triggers, to put back:
+# on:
+#   schedule:
+#     - cron: '12 3,11,19 * * *'
+#   workflow_dispatch:
 on:
-  schedule:
-    - cron: '12 3,11,19 * * *'
   workflow_dispatch:
 
 permissions:

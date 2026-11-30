@@ -2,13 +2,17 @@ name: Build interop Docker image
 
 permissions: read-all
 
-on: 
-  push:
-    branches:
-      - master
-    tags:
-      - 'v*'
-  pull_request:
+# fork: off in arngory/quic-go, by hand only (FORK.md, "CI"): it builds and pushes quic-go's interop image to Docker Hub (secrets DOCKER_*).
+# Upstream's triggers, to put back:
+# on: 
+#   push:
+#     branches:
+#       - master
+#     tags:
+#       - 'v*'
+#   pull_request:
+on:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

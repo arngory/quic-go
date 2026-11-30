@@ -36,4 +36,8 @@ type SentPacketHandler interface {
 	OnLossDetectionTimeout(now monotime.Time) error
 
 	MigratedPath(now monotime.Time, initialMaxPacketSize protocol.ByteCount)
+
+	// fork: called after every attempt to send, with whether there is still data to send,
+	// if the application set a congestion controller (FORK.md, section 1)
+	UpdateAppLimited(now monotime.Time, hasPendingData bool)
 }

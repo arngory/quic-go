@@ -4,12 +4,16 @@ permissions:
   contents: read
   id-token: write
 
+# fork: off in arngory/quic-go, by hand only (FORK.md, "CI"): it runs on CodSpeed's runners (codspeed-macro), which only upstream has.
+# Upstream's triggers, to put back:
+# on:
+#   push:
+#     branches: [master]
+#   pull_request:
+#   schedule:
+#     - cron: "0 0 * * *"
+#   workflow_dispatch:
 on:
-  push:
-    branches: [master]
-  pull_request:
-  schedule:
-    - cron: "0 0 * * *"
   workflow_dispatch:
 
 jobs:
