@@ -180,6 +180,16 @@ rate), `bandwidth.go`, `doc.go`.
   stranger's handshake that ends before its accept holds as much with BBR as with NewReno (raycontrol's
   `TestPreAcceptHold`: 77 KiB a connection before, 40–41 after; NewReno 39–41). `TestSenderHeap` in
   `congestion/bbr/memory_test.go`.
+- And they shrink as they empty (`RingBuffer.PopFront`: below a quarter full, to the smallest power of two at least
+  twice the length, not below 8 entries; `Clear` to 8), where they only grew. An entry of the connection state map is
+  88 bytes, one for each packet in flight: a download with 10000 packets in flight (quic-go's
+  `MaxCongestionWindowPackets`) grew it to 16384 entries, and the sender kept 1440000 bytes of it for as long as the
+  connection lived, hours for an h3 client, outside raycontrol's memory budget for naive. Now it keeps 1712 once the
+  packets are acknowledged, as a fresh sender plus 8 entries. Growing at full and shrinking below a quarter keep both
+  amortized O(1). `TestSenderHeapAfterDownload` and `TestRingBufferShrinks` in `congestion/bbr/memory_test.go`.
+  quic-go's own sent packet history (`internal/ackhandler/sent_packet_history.go`, upstream's) also keeps its array
+  after such a download: 8 bytes a packet (about 88 KB after 10000), until the connection sends about as many
+  packets as the array has left at its end (1265 there); left as upstream has it.
 
 ### Review
 

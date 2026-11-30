@@ -15,6 +15,17 @@ const minRingBufferSize = 8
 // A RingBuffer is a ring buffer.
 // It allocates on its first PushBack, then only when it is full, doubling its
 // capacity: a connection that sends a few packets holds a few entries.
+// It shrinks as it empties: when a PopFront leaves it less than a quarter
+// full, to the smallest power of two that is at least twice its length (half
+// its capacity), but not below minRingBufferSize; Clear makes it that small.
+// A connection keeps what a download made it hold only while the download
+// lasts (fork: FORK.md, section 2). Between growing when full and shrinking
+// below a quarter there is room for half a capacity of pushes and a quarter
+// of pops, so each copy is paid for by as many operations as it copies, and
+// both stay amortized O(1).
+//
+// Growing and shrinking move the elements: a pointer from Front, Back or
+// Offset is valid until the next PushBack, PopFront or Clear.
 type RingBuffer[T any] struct {
 	ring             []T
 	headPos, tailPos int
@@ -67,6 +78,14 @@ func (r *RingBuffer[T]) PopFront() T {
 	if r.headPos == len(r.ring) {
 		r.headPos = 0
 	}
+	// fork: shrink when less than a quarter full (FORK.md, section 2)
+	if n := r.Len(); len(r.ring) > minRingBufferSize && n < len(r.ring)/4 {
+		newSize := minRingBufferSize
+		for newSize < 2*n {
+			newSize *= 2
+		}
+		r.resize(newSize)
+	}
 	return t
 }
 
@@ -105,22 +124,38 @@ func (r *RingBuffer[T]) Back() *T {
 // Grow the maximum size of the queue.
 // This method assume the queue is full.
 func (r *RingBuffer[T]) grow() {
-	oldRing := r.ring
-	newSize := len(oldRing) * 2
+	newSize := len(r.ring) * 2
 	if newSize == 0 {
 		newSize = minRingBufferSize // fork: allocated on first use (FORK.md, section 2)
 	}
-	r.ring = make([]T, newSize)
-	headLen := copy(r.ring, oldRing[r.headPos:])
-	copy(r.ring[headLen:], oldRing[:r.headPos])
-	r.headPos, r.tailPos, r.full = 0, len(oldRing), false
+	r.resize(newSize)
+}
+
+// resize moves the elements, in order, to the start of a new ring of newSize,
+// which must hold them (fork: shared by grow and PopFront's shrinking).
+func (r *RingBuffer[T]) resize(newSize int) {
+	n := r.Len()
+	ring := make([]T, newSize)
+	if n > 0 {
+		if r.headPos < r.tailPos {
+			copy(ring, r.ring[r.headPos:r.tailPos])
+		} else {
+			headLen := copy(ring, r.ring[r.headPos:])
+			copy(ring[headLen:], r.ring[:r.tailPos])
+		}
+	}
+	r.ring = ring
+	r.headPos, r.tailPos, r.full = 0, n%newSize, n == newSize
 }
 
 // Clear removes all elements.
+// fork: and gives back a ring larger than minRingBufferSize, as PopFront
+// would when it empties the buffer (FORK.md, section 2).
 func (r *RingBuffer[T]) Clear() {
-	var zeroValue T
-	for i := range r.ring {
-		r.ring[i] = zeroValue
+	if len(r.ring) > minRingBufferSize {
+		r.ring = make([]T, minRingBufferSize)
+	} else {
+		clear(r.ring)
 	}
 	r.headPos, r.tailPos, r.full = 0, 0, false
 }
