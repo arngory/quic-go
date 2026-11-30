@@ -222,7 +222,8 @@ What it found and left as it is:
   happen.
 - The modes are untyped constants (`bbrModeStartup = iota`), harmless.
 - PROBE_RTT costs about 2 % of the rate (200 ms at 4 packets every 10 s), as BBRv1 does; BBRv1 is known to take more
-  than its share next to loss-based flows (Cubic, Reno) on shallow buffers.
+  than its share next to loss-based flows (Cubic, Reno) on shallow buffers. Next to TCP BBR it shares the link (the
+  lab below).
 - ECN: BBRv1 does not react to CE; section 1 turns ECN off for it.
 
 ### Tests
@@ -242,6 +243,39 @@ What it found and left as it is:
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.
 
+### Lab
+
+The decisive test, as raycontrol's speed-v1.md, 2.2 measured the collapse: 2026-11-30, on raycontrol's test node CZ
+(1 vCPU), two network namespaces joined by a veth, netem on both ends (half the RTT each way, the loss each way,
+500 Mbit/s, `limit 100000`), TCP with the kernel's BBR in the namespaces. One download from a server in one namespace
+to a client in the other, 30 s, Mbit/s each second: the bench is a one-file program (TCP, or QUIC with h3serve's
+settings: 1252-byte packets, no PMTUD, windows up to 6/15 MiB; `-cc reno|bbr` sets `Config.CongestionControl` on the
+server), built against this branch at `8b893f08`. QUIC NewReno is upstream's behaviour (the option unset).
+
+| RTT, loss | TCP BBR | QUIC NewReno (upstream) | QUIC BBR (this fork) |
+|---|---|---|---|
+| 20 ms, 0 % | 463.8 | 471.7 | 464.5 |
+| 20 ms, 0.01 % | 464.6 | 318.7 (474 until 4 s, then 151–449, falling) | 464.4 |
+| 20 ms, 0.05 % | 462.3 | 158.0 (474 until 3 s, then 289, 256, 51–152) | 464.4 |
+| 56 ms, 0 % | 456.1 | 467.5 | 457.7 |
+| 56 ms, 0.01 % | 455.4 | 139.1 (432 at 2 s, down to 54–76 from 20 s) | 450.8 |
+| 56 ms, 0.05 % (as ru↔CZ) | 440.7 | 58.4 (335 at 2 s, 14–33 from 11 s) | 428.3 |
+
+QUIC BBR holds the link where NewReno collapses, as TCP BBR does. Its one dip every 10 s (340–370 Mbit/s for a
+second) is PROBE_RTT. At 56 ms 0.05 % its seconds after the start are 410–485, but for the PROBE_RTT ones.
+
+Fairness, one QUIC BBR download and one TCP BBR download at once on the same link, 40 s, average Mbit/s:
+
+| RTT, loss | QUIC BBR | TCP BBR |
+|---|---|---|
+| 56 ms, 0.05 % | 216.4 | 249.1 |
+| 20 ms, 0 % | 211.9 | 259.7 |
+| 56 ms, 0 % | 239.6 | 226.6 |
+
+Neither starves the other; the sum is the link. At 20 ms without loss QUIC starts ahead (about 270 to 190 in the
+first 5 s) and ends behind (about 160 to 320 in the last 5): two BBRv1 flows drift like this as their bandwidth probes
+and PROBE_RTTs interleave; 40 s does not show where it settles.
+
 ## CI
 
 - **Checks** (`.github/workflows/checks.yml`, new, as raycontrol's, niko-server's and arngory/Xray-core's): "Commit
@@ -260,6 +294,12 @@ What it found and left as it is:
   `clusterfuzz-lite-batch.yml`, `clusterfuzz-lite-pr.yml`, `clusterfuzz-lite-prune.yml` (upstream's OSS-Fuzz and
   Codecov credentials, and their corpus in quic-go/clusterfuzzlite-storage), `codspeed.yml` (CodSpeed's own
   runners). Each says why at its `on:`. v0.64.1 has no BSD workflow.
+
+## Who pins it
+
+raycontrol takes the fork by a `replace` of upstream's module in its `go.mod`, by commit (a pseudo-version of this
+branch), so that its naive h3 server (`internal/h3serve`) can set `CongestionControl: bbr.New`. Not pinned yet.
+A release is rebuilt from its pin, so the branches that hold pins are never rewritten or deleted.
 
 ## Working on it
 
