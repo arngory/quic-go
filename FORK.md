@@ -175,6 +175,11 @@ rate), `bandwidth.go`, `doc.go`.
   `slowerStartup`, `rateBasedStartup`, `maxTrackedPackets`), `setHighCwndGain`, `max_ack_height`,
   `timeDeltaFromBytesAndBandwidth`; `enterStartupMode` without its unused argument. A `switch` on the window keeps a
   `nolint:exhaustive` (a window is no enum). One loop as `go fix` writes it.
+- The sampler's queues (the connection state map and the a0 candidates) start empty and grow by doubling from
+  8 entries, where quiche and the port made them with 256 each: a fresh sender held 29696 bytes, now 1008, and a
+  stranger's handshake that ends before its accept holds as much with BBR as with NewReno (raycontrol's
+  `TestPreAcceptHold`: 77 KiB a connection before, 40–41 after; NewReno 39–41). `TestSenderHeap` in
+  `congestion/bbr/memory_test.go`.
 
 ### Review
 

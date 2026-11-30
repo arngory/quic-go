@@ -46,14 +46,10 @@ type packetNumberIndexedQueue[T any] struct {
 	firstPacket            congestion.PacketNumber
 }
 
-func newPacketNumberIndexedQueue[T any](size int) *packetNumberIndexedQueue[T] {
-	q := &packetNumberIndexedQueue[T]{
+func newPacketNumberIndexedQueue[T any]() *packetNumberIndexedQueue[T] {
+	return &packetNumberIndexedQueue[T]{
 		firstPacket: invalidPacketNumber,
 	}
-
-	q.entries.Init(size)
-
-	return q
 }
 
 // Emplace inserts data associated |packet_number| into (or past) the end of the
