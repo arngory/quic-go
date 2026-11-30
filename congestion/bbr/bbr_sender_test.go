@@ -1,0 +1,131 @@
+package bbr
+
+// The two SetMaxDatagramSize tests are from Hysteria (github.com/apernet/hysteria,
+// core/internal/congestion/bbr/bbr_sender_test.go, at 383bf22f), Copyright 2023
+// Toby, MIT License; sing-quic, where this BBR is from, has no tests. The others
+// are the fork's (FORK.md, section 2).
+
+import (
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go/congestion"
+	"github.com/quic-go/quic-go/internal/monotime"
+	"github.com/quic-go/quic-go/internal/utils"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestSetMaxDatagramSizeRescalesPacketSizedWindows(t *testing.T) {
+	const oldMaxDatagramSize = congestion.ByteCount(1000)
+	const newMaxDatagramSize = congestion.ByteCount(1400)
+	const initialCongestionWindowPackets = congestion.ByteCount(20)
+	const maxCongestionWindowPackets = congestion.ByteCount(80)
+
+	b := newBbrSender(
+		utils.NewRTTStats(),
+		oldMaxDatagramSize,
+		initialCongestionWindowPackets*oldMaxDatagramSize,
+		maxCongestionWindowPackets*oldMaxDatagramSize,
+	)
+	b.congestionWindow = b.initialCongestionWindow
+
+	b.SetMaxDatagramSize(newMaxDatagramSize)
+
+	require.Equal(t, initialCongestionWindowPackets*newMaxDatagramSize, b.initialCongestionWindow)
+	require.Equal(t, maxCongestionWindowPackets*newMaxDatagramSize, b.maxCongestionWindow)
+	require.Equal(t, minCongestionWindowPackets*newMaxDatagramSize, b.minCongestionWindow)
+	require.Equal(t, initialCongestionWindowPackets*newMaxDatagramSize, b.congestionWindow)
+}
+
+func TestSetMaxDatagramSizeClampsCongestionWindow(t *testing.T) {
+	const oldMaxDatagramSize = congestion.ByteCount(1000)
+	const newMaxDatagramSize = congestion.ByteCount(1400)
+
+	b := New(utils.NewRTTStats(), oldMaxDatagramSize).(*bbrSender)
+	b.congestionWindow = b.minCongestionWindow + oldMaxDatagramSize
+	b.recoveryWindow = b.minCongestionWindow + oldMaxDatagramSize
+
+	b.SetMaxDatagramSize(newMaxDatagramSize)
+
+	require.Equal(t, b.minCongestionWindow, b.congestionWindow)
+	require.Equal(t, b.minCongestionWindow, b.recoveryWindow)
+}
+
+// New starts with quiche's defaults, which sing-quic calls its standard profile.
+func TestNewQuicheDefaults(t *testing.T) {
+	b := New(utils.NewRTTStats(), 1200).(*bbrSender)
+	require.Equal(t, bbrMode(bbrModeStartup), b.mode)
+	require.Equal(t, defaultHighGain, b.highGain)
+	require.Equal(t, defaultHighGain, b.pacingGain)
+	require.Equal(t, derivedHighCWNDGain, b.highCwndGain)
+	require.Equal(t, derivedHighCWNDGain, b.congestionWindowGain)
+	require.Equal(t, 1/defaultHighGain, b.drainGain)
+	require.Equal(t, 2.0, b.congestionWindowGainConstant)
+	require.Equal(t, roundTripsWithoutGrowthBeforeExitingStartup, b.numStartupRtts)
+	require.False(t, b.drainToTarget)
+	require.False(t, b.detectOvershooting)
+	require.False(t, b.enableAckAggregationDuringStartup)
+	require.False(t, b.expireAckAggregationInStartup)
+	require.False(t, b.sampler.IsOverestimateAvoidanceEnabled())
+	require.Equal(t, congestion.ByteCount(initialCongestionWindowPackets*1200), b.GetCongestionWindow())
+}
+
+// Samples of packets sent while the application had nothing to send are
+// app-limited, and do not lower the bandwidth estimate; the phase ends with the
+// ACK of a packet sent after it.
+func TestAppLimitedSamples(t *testing.T) {
+	rttStats := utils.NewRTTStats()
+	b := New(rttStats, 1000).(*bbrSender)
+	now := monotime.Time(time.Hour)
+	var pn congestion.PacketNumber
+	var inFlight congestion.ByteCount
+	send := func() congestion.PacketNumber {
+		b.OnPacketSent(now, inFlight, pn, 1000, true)
+		inFlight += 1000
+		pn++
+		return pn - 1
+	}
+	ack := func(pns ...congestion.PacketNumber) {
+		var acked []congestion.AckedPacket
+		for _, p := range pns {
+			acked = append(acked, congestion.AckedPacket{PacketNumber: p, BytesAcked: 1000})
+		}
+		prior := inFlight
+		inFlight -= congestion.ByteCount(len(pns)) * 1000
+		rttStats.UpdateRTT(10*time.Millisecond, 0)
+		b.OnCongestionEvent(congestion.CongestionEvent{
+			EventTime: now, PriorInFlight: prior, BytesInFlight: inFlight, Acked: acked, LeastUnacked: pn,
+		})
+	}
+
+	// 10 packets a millisecond apart, acknowledged 10 ms later: 8 Mbit/s
+	var first []congestion.PacketNumber
+	for range 10 {
+		first = append(first, send())
+		now = now.Add(time.Millisecond)
+	}
+	now = now.Add(10 * time.Millisecond)
+	ack(first...)
+	bw := b.bandwidthEstimate()
+	require.NotZero(t, bw)
+	require.False(t, b.lastSampleIsAppLimited)
+
+	// the application runs out of data before each packet: a packet every 10 ms,
+	// much less than before
+	for range 5 {
+		b.OnAppLimited(inFlight)
+		require.True(t, b.sampler.IsAppLimited())
+		p := send()
+		now = now.Add(10 * time.Millisecond)
+		ack(p)
+		require.True(t, b.lastSampleIsAppLimited)
+		require.Equal(t, bw, b.bandwidthEstimate())
+		// the ACK of a packet sent after OnAppLimited ends the phase
+		require.False(t, b.sampler.IsAppLimited())
+	}
+
+	// OnAppLimited is ignored while the window is full
+	b.OnAppLimited(b.GetCongestionWindow())
+	require.False(t, b.sampler.IsAppLimited())
+}

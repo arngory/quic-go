@@ -122,6 +122,68 @@ connection and has `OnSpuriousLoss`; differences, besides the `Config` option:
 - Upstream's tests: `NewSentPacketHandler` takes one argument more in `sent_packet_handler_test.go` (nil), and
   `config_test.go` skips the new function field as it skips the others.
 
+## 2. BBR: `congestion/bbr`
+
+Why: section 1's reason. `bbr.New` is a `congestion.NewFunc`; raycontrol's h3serve sets
+`quic.Config{CongestionControl: bbr.New}`.
+
+### Where it is from
+
+quiche's BBRv1 (`bbr_sender.cc`, `bandwidth_sampler.cc` and their helpers; BSD-3-Clause, The Chromium Authors), ported
+to Go by Clash.Meta (MetaCubeX/mihomo, `transport/tuic/congestion_v2`; GPL-3.0), taken on and fixed by sing-quic
+(SagerNet/sing-quic, `congestion_meta2`; GPL-3.0-or-later, nekohasekai), which is what sing-box and niko-server's
+Hysteria2 run on sagernet/quic-go. Ported from sing-quic at `ffca1ff8` (2026-11-30), which has
+`5253224` "Fix ACK-only packets consuming pacing budget" (the copy niko-server vendors in
+`third_party/sing-quic` does not yet). Hysteria (apernet/hysteria, MIT) carries a sibling of the same code, from which
+sing-quic synced its last fixes; sing-quic's copy is the one wired to the event model of section 1, so it is the base.
+
+**License:** `congestion/bbr` is GPL-3.0-or-later (`congestion/bbr/LICENSE`, with quiche's notice in
+`congestion/bbr/LICENSE.quiche`); the rest of the fork stays MIT. A program that imports `congestion/bbr` is bound by
+the GPL. raycontrol is GPL-3.0, so it may; anything else that would take the fork has to know. Each file says where it
+is from.
+
+### Files
+
+`congestion/bbr/`: `bbr_sender.go` (quiche's `BbrSender`), `bandwidth_sampler.go` (`BandwidthSampler`,
+`MaxAckHeightTracker`), `windowed_filter.go`, `packet_number_indexed_queue.go`, `ringbuffer.go` (quic-go's own ring
+buffer with the indexing the queue needs), `pacer.go` (quic-go's token-bucket pacer as it was, driven by BBR's pacing
+rate), `bandwidth.go`, `doc.go`.
+
+### What the port changed, and what it left out
+
+- Wired to section 1's interface: `New(rttStats, initialMaxDatagramSize)`; one `OnCongestionEvent(CongestionEvent)`
+  instead of `OnCongestionEventEx`; the bytes in flight taken from the event (`BytesInFlight`), not counted down from
+  `PriorInFlight`, which a neutered packet in the same event would throw off; `RemoveObsoletePackets(LeastUnacked)`
+  where quiche calls it, at the end of the event, instead of sing-quic's separate `OnPacketsLost`; the empty
+  per-packet methods (`OnPacketAcked`, `OnPacketLost`, `MaybeExitSlowStart`, `OnRetransmissionTimeout`,
+  `SetRTTStatsProvider`) gone.
+- **Left out:** sing-quic's BBR profiles (`conservative`, `aggressive`, `ParseProfile`, synced from Hysteria). They are
+  Hysteria's tuning, not quiche's; `New` has quiche's defaults, which sing-quic calls `standard` (startup gain 2.885,
+  startup window gain 2, window gain 2 in PROBE_BW, 3 rounds without growth to leave STARTUP, no drain-to-target, no
+  overshoot detection, no ack aggregation in STARTUP, no overestimate avoidance). The flags they set stay, as quiche
+  has them.
+- `math/rand` to `math/rand/v2` (the repository's lint): the PROBE_BW start offset is `rand.IntN(7)` (then 1 skipped,
+  as quiche), where sing-quic took `rand.Int31n(10000) % 7`, a 10000-sided die folded onto 7 (barely uneven).
+- The Go 1.20 `Min`/`Max` shims and `golang.org/x/exp/constraints` replaced by the builtins and a local constraint;
+  sing's error package gone with `ParseProfile`.
+- Dead code dropped for the lint (`unused`): the fields quiche has and the port never set (`isAppLimitedRecovery`,
+  `slowerStartup`, `rateBasedStartup`, `maxTrackedPackets`), `setHighCwndGain`, `max_ack_height`,
+  `timeDeltaFromBytesAndBandwidth`; `enterStartupMode` without its unused argument. A `switch` on the window keeps a
+  `nolint:exhaustive` (a window is no enum). One loop as `go fix` writes it.
+
+### Tests
+
+- `congestion/bbr/bbr_sender_test.go` (`go test ./congestion/bbr/`): Hysteria's two `SetMaxDatagramSize` tests (MIT,
+  attributed in the file; sing-quic has no tests); `New` has quiche's defaults; app-limited samples do not lower the
+  estimate.
+- `congestion/bbr/sim_test.go`: BBR, and quic-go's NewReno beside it, on a simulated bottleneck (100 Mbit/s, a
+  100 ms drop-tail buffer, random loss) in virtual time. Without loss BBR fills the link, passes through STARTUP,
+  DRAIN, PROBE_BW (gains 1.25, 0.75, 1) and PROBE_RTT, and keeps the smoothed RTT under 2.5 RTT. With random loss
+  (56 ms 0.05 %, 20 ms 0.01 %, 56 ms 1 %) it keeps over 90 % of the link, while NewReno falls to 15.9, 82.3 and
+  2.9 Mbit/s.
+- `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
+  `bbr.New` over a simulated link with 1 % loss.
+
 ## Working on it
 
 - `raycontrol/<upstream version>` is the fork's branch. A change goes there by a pull request from a branch of its

@@ -13,6 +13,7 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/congestion"
+	"github.com/quic-go/quic-go/congestion/bbr"
 	"github.com/quic-go/quic-go/testutils/simnet"
 
 	"github.com/stretchr/testify/require"
@@ -135,5 +136,52 @@ func TestCongestionControlConfig(t *testing.T) {
 		// a packet is acknowledged, lost or neutered once
 		require.LessOrEqual(t, cc.acked+cc.lost+cc.neutered, cc.sent)
 		require.Greater(t, cc.acked, cc.sent*9/10)
+	})
+}
+
+// fork: BBR (congestion/bbr) on the server, over a lossy simulated link.
+func TestCongestionControlBBR(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rtt = 50 * time.Millisecond
+		router := &droppingRouter{Drop: func(simnet.Packet) bool { return rand.IntN(100) == 0 }} // 1 %
+		clientConn, serverConn, closeFn := newSimnetLinkWithRouter(t, rtt, router)
+		defer closeFn(t)
+
+		ln, err := quic.Listen(serverConn, getTLSConfig(), getQuicConfig(&quic.Config{CongestionControl: bbr.New}))
+		require.NoError(t, err)
+		defer ln.Close()
+
+		data := GeneratePRData(8 << 20)
+		sconnChan := make(chan *quic.Conn, 1)
+		go func() {
+			conn, err := ln.Accept(context.Background())
+			if err != nil {
+				return
+			}
+			sconnChan <- conn
+			str, err := conn.OpenStream()
+			if err != nil {
+				return
+			}
+			str.Write(data)
+			str.Close()
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		conn, err := quic.Dial(ctx, clientConn, serverConn.LocalAddr(), getTLSClientConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer conn.CloseWithError(0, "")
+		str, err := conn.AcceptStream(ctx)
+		require.NoError(t, err)
+		got, err := io.ReadAll(str)
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+		sconn := <-sconnChan
+		defer sconn.CloseWithError(0, "")
+
+		stats := sconn.ConnectionStats()
+		require.NotZero(t, stats.PacketsLost)
+		require.NotZero(t, stats.CongestionWindow)
 	})
 }

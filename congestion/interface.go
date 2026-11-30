@@ -2,9 +2,10 @@
 // quic-go's own (NewReno) on a connection, set by Config.CongestionControl.
 //
 // It is a change of the arngory/quic-go fork, not upstream's: FORK.md, section 1.
-// The model is quiche's SendAlgorithmInterface, which quiche's BBR is written
-// against: one event for everything an ACK (or the loss timer) decides, with the
-// packets acknowledged and lost in it, instead of a call per packet.
+// The model is quiche's SendAlgorithmInterface, which the BBR of package
+// congestion/bbr was written against: one event for everything an ACK (or the
+// loss timer) decides, with the packets acknowledged and lost in it, instead of
+// a call per packet.
 package congestion
 
 import (
