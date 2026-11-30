@@ -29,6 +29,7 @@ type windowCC struct {
 	neutered, appLimited   int
 	inFlight               congestion.ByteCount
 	initialMaxDatagramSize congestion.ByteCount
+	hasRTTStats            bool
 }
 
 func (c *windowCC) TimeUntilSend(congestion.ByteCount) congestion.Time { return 0 }
@@ -82,9 +83,9 @@ func TestCongestionControlConfig(t *testing.T) {
 
 		var ccs []*windowCC
 		serverConf := getQuicConfig(&quic.Config{
+			// called on the connection's goroutine: it records, the test asserts
 			CongestionControl: func(rttStats congestion.RTTStats, size congestion.ByteCount) congestion.CongestionControl {
-				require.NotNil(t, rttStats)
-				cc := &windowCC{initialMaxDatagramSize: size}
+				cc := &windowCC{initialMaxDatagramSize: size, hasRTTStats: rttStats != nil}
 				ccs = append(ccs, cc)
 				return cc
 			},
@@ -130,6 +131,7 @@ func TestCongestionControlConfig(t *testing.T) {
 		cc.mu.Lock()
 		defer cc.mu.Unlock()
 		require.Equal(t, congestion.ByteCount(1280), cc.initialMaxDatagramSize)
+		require.True(t, cc.hasRTTStats)
 		require.Greater(t, cc.sent, (4<<20)/1500)
 		require.NotZero(t, cc.events)
 		require.NotZero(t, dropped.Load())

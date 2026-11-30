@@ -56,19 +56,23 @@ func TestSetMaxDatagramSizeClampsCongestionWindow(t *testing.T) {
 func TestNewQuicheDefaults(t *testing.T) {
 	b := New(utils.NewRTTStats(), 1200).(*bbrSender)
 	require.Equal(t, bbrMode(bbrModeStartup), b.mode)
-	require.Equal(t, defaultHighGain, b.highGain)
-	require.Equal(t, defaultHighGain, b.pacingGain)
-	require.Equal(t, derivedHighCWNDGain, b.highCwndGain)
-	require.Equal(t, derivedHighCWNDGain, b.congestionWindowGain)
-	require.Equal(t, 1/defaultHighGain, b.drainGain)
+	// quiche: kDefaultHighGain = 2.885 (2/ln 2), kDerivedHighCWNDGain = 2,
+	// kRoundTripsWithoutGrowthBeforeExitingStartup = 3, drain gain 1/high gain
+	require.Equal(t, 2.885, b.highGain)
+	require.Equal(t, 2.885, b.pacingGain)
+	require.Equal(t, 2.0, b.highCwndGain)
+	require.Equal(t, 2.0, b.congestionWindowGain)
+	require.Equal(t, 1/2.885, b.drainGain)
 	require.Equal(t, 2.0, b.congestionWindowGainConstant)
-	require.Equal(t, roundTripsWithoutGrowthBeforeExitingStartup, b.numStartupRtts)
+	require.Equal(t, int64(3), b.numStartupRtts)
+	require.Equal(t, [8]float64{1.25, 0.75, 1, 1, 1, 1, 1, 1}, pacingGain)
 	require.False(t, b.drainToTarget)
 	require.False(t, b.detectOvershooting)
 	require.False(t, b.enableAckAggregationDuringStartup)
 	require.False(t, b.expireAckAggregationInStartup)
 	require.False(t, b.sampler.IsOverestimateAvoidanceEnabled())
-	require.Equal(t, congestion.ByteCount(initialCongestionWindowPackets*1200), b.GetCongestionWindow())
+	require.Equal(t, congestion.ByteCount(32*1200), b.GetCongestionWindow())
+	require.Equal(t, congestion.ByteCount(4*1200), b.minCongestionWindow)
 }
 
 // Samples of packets sent while the application had nothing to send are

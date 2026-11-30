@@ -113,8 +113,9 @@ connection and has `OnSpuriousLoss`; differences, besides the `Config` option:
   NewReno and ECN without the option; the option selects the controller and turns ECN marks off; events (ACK with
   losses, ACK only, loss timer) with their bytes in flight and least unacked; a controller's own account of
   sent = acknowledged + lost + neutered + in flight holds over Initial keys dropped, a probe timeout with
-  `QueueProbePacket` and a lost Path MTU probe; a new controller after a migration; packet size raised, lowered
-  before an ACK, lowered after one; application-limited reporting.
+  `QueueProbePacket`, a lost Path MTU probe, a Retry, and an ACK that acknowledges nothing new but a spurious loss,
+  whose raised time threshold declares packets lost (a loss-only event); a new controller after a migration; packet
+  size raised, lowered before an ACK, lowered after one; application-limited reporting.
 - `congestion_fork_test.go` (`go test . -run TestConfigCongestionControl`): the option survives `Clone` and
   `populateConfig`.
 - `integrationtests/self/congestion_control_test.go` (`go test ./integrationtests/self/ -run TestCongestionControl`):

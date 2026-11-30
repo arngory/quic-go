@@ -126,6 +126,10 @@ func (c *accountingCC) SetMaxDatagramSize(s congestion.ByteCount) {
 // pluggedHandler makes a server's sentPacketHandler with an accountingCC; ccs
 // has every controller the factory made.
 func pluggedHandler(t *testing.T, enableECN bool) (*sentPacketHandler, *[]*accountingCC, *utils.RTTStats, *utils.ConnectionStats) {
+	return pluggedHandlerFor(t, protocol.PerspectiveServer, enableECN)
+}
+
+func pluggedHandlerFor(t *testing.T, pers protocol.Perspective, enableECN bool) (*sentPacketHandler, *[]*accountingCC, *utils.RTTStats, *utils.ConnectionStats) {
 	var ccs []*accountingCC
 	rttStats := utils.NewRTTStats()
 	connStats := &utils.ConnectionStats{}
@@ -137,7 +141,7 @@ func pluggedHandler(t *testing.T, enableECN bool) (*sentPacketHandler, *[]*accou
 		true,
 		enableECN,
 		nil,
-		protocol.PerspectiveServer,
+		pers,
 		func(r congestion.RTTStats, size congestion.ByteCount) congestion.CongestionControl {
 			require.Same(t, rttStats, r)
 			cc := newAccountingCC(t, r, size)
@@ -393,4 +397,60 @@ func TestCongestionControlAppLimited(t *testing.T) {
 	cc.cwnd = 1 << 20
 	sendPing(h, now.Add(time.Second), protocol.Encryption1RTT, 1000)
 	require.Len(t, cc.appLimits, 1)
+}
+
+// An ACK that acknowledges nothing new, only a packet declared lost before (a
+// spurious loss), raises the time threshold, and the losses that then follow
+// are a loss-only event.
+func TestCongestionControlLossAfterSpuriousLoss(t *testing.T) {
+	h, ccs, _, connStats := pluggedHandler(t, false)
+	cc := (*ccs)[0]
+	t0 := monotime.Now()
+	h.DropPackets(protocol.EncryptionInitial, t0)
+	h.DropPackets(protocol.EncryptionHandshake, t0)
+
+	var pns []protocol.PacketNumber
+	for range 5 {
+		pns = append(pns, sendPing(h, t0, protocol.Encryption1RTT, 1000))
+	}
+	// 4 acknowledged after 40 ms: 0 and 1 lost by the packet threshold, 2 and 3
+	// not yet (9/8 of 40 ms is 45 ms)
+	_, err := h.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[4])}, protocol.Encryption1RTT, t0.Add(40*time.Millisecond))
+	require.NoError(t, err)
+	require.Len(t, cc.events, 1)
+	require.Equal(t, []congestion.LostPacket{{PacketNumber: pns[0], BytesLost: 1000}, {PacketNumber: pns[1], BytesLost: 1000}}, cc.events[0].Lost)
+
+	// 0 arrives after all, 50 ms after it was sent: the packet threshold is off,
+	// the time threshold goes to 10/8, and 2 and 3, sent 50 ms ago, are lost
+	_, err = h.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[0], pns[4])}, protocol.Encryption1RTT, t0.Add(50*time.Millisecond))
+	require.NoError(t, err)
+	require.True(t, h.packetThresholdDisabled)
+	require.Len(t, cc.events, 2)
+	ev := cc.events[1]
+	require.Empty(t, ev.Acked)
+	require.Equal(t, []congestion.LostPacket{{PacketNumber: pns[2], BytesLost: 1000}, {PacketNumber: pns[3], BytesLost: 1000}}, ev.Lost)
+	require.Equal(t, protocol.ByteCount(2000), ev.PriorInFlight)
+	require.Zero(t, ev.BytesInFlight)
+	require.Equal(t, pns[4]+1, ev.LeastUnacked)
+	require.Equal(t, uint64(4), connStats.PacketsLost.Load())
+	require.Empty(t, cc.inFlight)
+}
+
+// A Retry discards the client's Initial packets: neutered.
+func TestCongestionControlRetry(t *testing.T) {
+	h, ccs, _, _ := pluggedHandlerFor(t, protocol.PerspectiveClient, false)
+	cc := (*ccs)[0]
+	now := monotime.Now()
+	p1 := sendPing(h, now, protocol.EncryptionInitial, 1200)
+	p2 := sendPing(h, now, protocol.EncryptionInitial, 1200)
+	h.ResetForRetry(now.Add(10 * time.Millisecond))
+	require.Equal(t, []congestion.PacketNumber{p1, p2}, cc.neutered)
+	require.Empty(t, cc.inFlight)
+	require.Zero(t, h.bytesInFlight)
+
+	// the Initial sent again after the Retry is reported as before
+	p3 := sendPing(h, now.Add(10*time.Millisecond), protocol.EncryptionInitial, 1200)
+	_, err := h.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(p3)}, protocol.EncryptionInitial, now.Add(20*time.Millisecond))
+	require.NoError(t, err)
+	require.Equal(t, []congestion.AckedPacket{{PacketNumber: p3, BytesAcked: 1200}}, cc.events[0].Acked)
 }
