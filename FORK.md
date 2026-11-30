@@ -59,8 +59,13 @@ a lossy path. In raycontrol's lab (500 Mbit/s, RTT 56 ms, 0.05 % loss) a downloa
   to send. If it had none while the controller and the pacer would have let it send, and still had none 2 ms later
   (the burst quic-go's pacer allows), `OnAppLimited` is called before the next packet. Below 2 ms the gap is the
   application not keeping up with the pacer between two `Write`s (a stream hands the framer one `Write` at a time),
-  not an underused path. Not seen: a stream blocked by its own flow control still counts as having data (telling it
-  apart would mean asking every stream); one blocked by the connection's does not.
+  not an underused path. A stream blocked by flow control does not count as having data: one that sends a
+  STREAM_DATA_BLOCKED leaves the framer's queue (`popStreamFrame` says it has no more data) until a MAX_STREAM_DATA
+  queues it again, and the connection's own window is checked; so the samples of a sender limited by the peer's flow
+  control are application-limited, as they should be for BBR. Except: a stream queued again by a later `Write` or
+  `Close` while its window is still 0, after its STREAM_DATA_BLOCKED, gets no frame and no new BLOCKED
+  (`popNewStreamFrameForPacket` with nothing to send: `maxDataLen == 0`) and stays in the queue, counting as having
+  data until the window opens.
 - **Pacing:** the controller paces (`TimeUntilSend`, `HasPacingBudget`), as NewReno does with its pacer; the handler's
   `SendMode` and `TimeUntilSend` ask it, unchanged.
 - **ECN:** a connection with a controller of the application's sends no ECN marks (`ECNMode` returns
@@ -180,6 +185,17 @@ rate), `bandwidth.go`, `doc.go`.
   stranger's handshake that ends before its accept holds as much with BBR as with NewReno (raycontrol's
   `TestPreAcceptHold`: 77 KiB a connection before, 40–41 after; NewReno 39–41). `TestSenderHeap` in
   `congestion/bbr/memory_test.go`.
+- And they shrink as they empty (`RingBuffer.PopFront`: below a quarter full, to the smallest power of two at least
+  twice the length, not below 8 entries), and let go of their array once empty (the connection state map when nothing
+  is left in flight, `clearup`; `Clear`, which the a0 candidates use), where they only grew. An entry of the
+  connection state map is 88 bytes, one for each packet in flight: a download with 10000 packets in flight (quic-go's
+  `MaxCongestionWindowPackets`) grew it to 16384 entries, and the sender kept 1440000 bytes of it for as long as the
+  connection lived, hours for an h3 client, outside raycontrol's memory budget for naive. Now, once the packets are
+  acknowledged, it keeps what a fresh sender does (1008). Growing at full and shrinking below a quarter keep both
+  amortized O(1); a connection that goes idle and sends again allocates 8 entries again (704 bytes). `TestSenderHeapAfterDownload` and `TestRingBufferShrinks` in `congestion/bbr/memory_test.go`.
+  quic-go's own sent packet history (`internal/ackhandler/sent_packet_history.go`, upstream's) also keeps its array
+  after such a download: 8 bytes a packet (about 88 KB after 10000), until the connection sends about as many
+  packets as the array has left at its end (1265 there); left as upstream has it.
 
 ### Review
 
