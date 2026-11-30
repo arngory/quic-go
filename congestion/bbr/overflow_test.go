@@ -8,6 +8,7 @@ import (
 
 	"github.com/quic-go/quic-go/congestion"
 	"github.com/quic-go/quic-go/internal/monotime"
+	"github.com/quic-go/quic-go/internal/utils"
 
 	"github.com/stretchr/testify/require"
 )
@@ -42,4 +43,37 @@ func TestPacerAfterIdle(t *testing.T) {
 	for _, idle := range []time.Duration{time.Second, 3 * time.Minute, wraps, 7 * time.Minute, 10 * time.Hour} {
 		require.Equal(t, p.maxBurstSize(), p.Budget(now.Add(idle)), "after %s", idle)
 	}
+}
+
+// A connection with a 1 Gbit/s estimate goes quiet for 30 s, then an ACK comes:
+// the ack aggregation epoch reaches back over the pause. Before the fix the
+// expected bytes came out negative and about a gigabyte of "extra acked" went
+// into the ack height filter, and from there into the window for 10 rounds.
+func TestAckHeightAfterPause(t *testing.T) {
+	rttStats := utils.NewRTTStats()
+	b := New(rttStats, 1200).(*bbrSender)
+	b.maxBandwidth.Update(Bandwidth(1e9), b.roundTripCount)
+	b.isAtFullBandwidth = true
+	b.enterProbeBandwidthMode(monotime.Time(time.Hour))
+
+	now := monotime.Time(time.Hour)
+	var inFlight congestion.ByteCount
+	for pn := range congestion.PacketNumber(2) {
+		b.OnPacketSent(now, inFlight, pn, 1200, true)
+		inFlight += 1200
+	}
+	ack := func(pn congestion.PacketNumber) {
+		rttStats.UpdateRTT(10*time.Millisecond, 0)
+		b.OnCongestionEvent(congestion.CongestionEvent{
+			EventTime: now, PriorInFlight: inFlight, BytesInFlight: inFlight - 1200, LeastUnacked: pn + 1,
+			Acked: []congestion.AckedPacket{{PacketNumber: pn, BytesAcked: 1200}},
+		})
+		inFlight -= 1200
+	}
+	now = now.Add(10 * time.Millisecond)
+	ack(0)
+	now = now.Add(30 * time.Second)
+	ack(1)
+	require.Less(t, b.sampler.MaxAckHeight(), congestion.ByteCount(10*1200))
+	require.Less(t, b.GetCongestionWindow(), congestion.ByteCount(1<<20))
 }

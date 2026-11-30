@@ -163,7 +163,8 @@ rate), `bandwidth.go`, `doc.go`.
   overshoot detection, no ack aggregation in STARTUP, no overestimate avoidance). The flags they set stay, as quiche
   has them.
 - `math/rand` to `math/rand/v2` (the repository's lint): the PROBE_BW start offset is `rand.IntN(7)` (then 1 skipped,
-  as quiche), where sing-quic took `rand.Int31n(10000) % 7`, a 10000-sided die folded onto 7 (barely uneven).
+  as quiche), where sing-quic took `rand.Int31n(10000) % 7`, a 10000-sided die folded onto 7 (barely uneven). It is
+  drawn through the sender's `randIntN`, so that the tests can seed it.
 - The Go 1.20 `Min`/`Max` shims and `golang.org/x/exp/constraints` replaced by the builtins and a local constraint;
   sing's error package gone with `ParseProfile`.
 - Dead code dropped for the lint (`unused`): the fields quiche has and the port never set (`isAppLimitedRecovery`,
@@ -195,12 +196,17 @@ Read against quiche's `bbr_sender.cc` and `bandwidth_sampler.cc` (the revision s
   then growth, until a round without loss: as quiche's BBRv1. Losses do not lower the bandwidth estimate, which is
   why BBR keeps a lossy link full where NewReno does not.
 
-What it found, fixed here, each with a test in `congestion/bbr/overflow_test.go` that fails without the fix:
+What it found, fixed here, each with a test in `congestion/bbr/overflow_test.go` that fails without the fix. All
+three are bugs of Clash.Meta's port, which sing-quic and Hysteria carry as they are:
 
 - `bytesFromBandwidthAndTimeDelta` multiplied bits per second by nanoseconds in an int64, which overflows from
   1 Gbit/s × 9.2 s (500 Mbit/s × 18 s). The ack aggregation tracker asks it for its epoch, which reaches back to the
-  last ACK before an idle period: after one, a garbage (often huge) ack height went into the window for 10 rounds.
-  quiche computes in microseconds, 1000 times further from it. Now in 128 bits (`mulDiv`).
+  last ACK before an idle period. h3serve sends no keep-alives (`KeepAlivePeriod` 0) and a client pings only while
+  it has streams open, so a download, 20–36 s without an ACK, then more is ordinary: the product came out negative,
+  about a gigabyte of "extra acked" went into the ack height filter, and the window to its maximum for 10 rounds (a
+  queue of megabytes, inflated RTT, losses). `TestAckHeightAfterPause`: 1 Gbit/s, an ACK after 30 s, ack height
+  861688418 bytes before the fix, 0 after. quiche computes in microseconds, 1000 times further from it. Now in
+  128 bits (`mulDiv`).
 - `bdpFromRttAndBandwidth`: the same product, overflowing from 1 Gbit/s × 9.2 s of min RTT; same fix.
 - The pacer's budget: bytes per second times nanoseconds since the last packet, which overflows after 147 s idle at
   500 Mbit/s into any value; sing-quic's guard caught only negative ones. One that came out below a packet left the
@@ -228,7 +234,10 @@ What it found and left as it is:
   100 ms drop-tail buffer, random loss) in virtual time. Without loss BBR fills the link, passes through STARTUP,
   DRAIN, PROBE_BW (gains 1.25, 0.75, 1) and PROBE_RTT, and keeps the smoothed RTT under 2.5 RTT. With random loss
   (56 ms 0.05 %, 20 ms 0.01 %, 56 ms 1 %) it keeps over 90 % of the link, while NewReno falls to 15.9, 82.3 and
-  2.9 Mbit/s.
+  2.9 Mbit/s. The link's losses and BBR's gain cycle are seeded, so the test is deterministic. Over 20 other seeds
+  BBR had 98.4 (no loss), 98.1, 98.6 and 97.2–97.3 Mbit/s, the smoothed RTT without loss at most 52.4 ms (the bound
+  is 100), and NewReno 9.7–17.4, 72.7–96.6 and 2.5–3.5: the thresholds are BBR over 90 Mbit/s, and over 3 times,
+  1 time and 10 times NewReno's.
 - `congestion/bbr/overflow_test.go`: the overflows the review found.
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.

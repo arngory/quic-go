@@ -232,6 +232,9 @@ type bbrSender struct {
 
 	// Params.
 	maxDatagramSize congestion.ByteCount
+	// fork: the source of the random start of the gain cycle, seeded in tests
+	randIntN func(n int) int
+
 	// Recorded on packet sent. equivalent |unacked_packets_->bytes_in_flight()|
 	bytesInFlight congestion.ByteCount
 }
@@ -256,6 +259,7 @@ func newBbrSender(
 ) *bbrSender {
 	b := &bbrSender{
 		rttStats:                     rttStats,
+		randIntN:                     rand.IntN,
 		mode:                         bbrModeStartup,
 		sampler:                      newBandwidthSampler(roundTripCount(bandwidthWindowSize)),
 		lastSentPacket:               invalidPacketNumber,
@@ -567,7 +571,7 @@ func (b *bbrSender) enterProbeBandwidthMode(now monotime.Time) {
 	// Pick a random offset for the gain cycle out of {0, 2..7} range. 1 is
 	// excluded because in that case increased gain and decreased gain would not
 	// follow each other.
-	b.cycleCurrentOffset = rand.IntN(gainCycleLength - 1)
+	b.cycleCurrentOffset = b.randIntN(gainCycleLength - 1)
 	if b.cycleCurrentOffset >= 1 {
 		b.cycleCurrentOffset += 1
 	}

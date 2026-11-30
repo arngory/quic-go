@@ -217,7 +217,9 @@ func simulate(t *testing.T, cfg simConfig, newSender func(*utils.RTTStats, *mono
 }
 
 func newSimBBR(rttStats *utils.RTTStats, _ *monotime.Time) simSender {
-	return simBBR{New(rttStats, simPacketSize).(*bbrSender)}
+	b := New(rttStats, simPacketSize).(*bbrSender)
+	b.randIntN = rand.New(rand.NewPCG(3, 4)).IntN // deterministic, as the link
+	return simBBR{b}
 }
 
 func newSimReno(rttStats *utils.RTTStats, now *monotime.Time) simSender {
@@ -259,7 +261,7 @@ func TestSimBBRRandomLoss(t *testing.T) {
 		overReno float64
 	}{
 		{"56ms 0.05%", simConfig{rate: 100e6, rtt: 56 * time.Millisecond, loss: 0.0005, duration: 30 * time.Second, buffer: 100 * time.Millisecond}, 3},
-		{"20ms 0.01%", simConfig{rate: 100e6, rtt: 20 * time.Millisecond, loss: 0.0001, duration: 30 * time.Second, buffer: 100 * time.Millisecond}, 1.1},
+		{"20ms 0.01%", simConfig{rate: 100e6, rtt: 20 * time.Millisecond, loss: 0.0001, duration: 30 * time.Second, buffer: 100 * time.Millisecond}, 1},
 		{"56ms 1%", simConfig{rate: 100e6, rtt: 56 * time.Millisecond, loss: 0.01, duration: 30 * time.Second, buffer: 100 * time.Millisecond}, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

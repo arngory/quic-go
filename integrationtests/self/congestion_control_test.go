@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -68,10 +69,10 @@ func (c *windowCC) OnAppLimited(congestion.ByteCount) {
 func TestCongestionControlConfig(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const rtt = 20 * time.Millisecond
-		var dropped int
+		var dropped atomic.Int32 // both links send
 		router := &droppingRouter{Drop: func(simnet.Packet) bool {
 			if rand.IntN(100) == 0 { // 1 %
-				dropped++
+				dropped.Add(1)
 				return true
 			}
 			return false
@@ -131,7 +132,7 @@ func TestCongestionControlConfig(t *testing.T) {
 		require.Equal(t, congestion.ByteCount(1280), cc.initialMaxDatagramSize)
 		require.Greater(t, cc.sent, (4<<20)/1500)
 		require.NotZero(t, cc.events)
-		require.NotZero(t, dropped)
+		require.NotZero(t, dropped.Load())
 		require.NotZero(t, cc.lost)
 		// a packet is acknowledged, lost or neutered once
 		require.LessOrEqual(t, cc.acked+cc.lost+cc.neutered, cc.sent)
