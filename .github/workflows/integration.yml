@@ -79,7 +79,7 @@ jobs:
           path: integrationtests/self/*.qlog
           retention-days: 7
       - name: Upload report to Codecov
-        if: ${{ !cancelled() && !matrix.race }}
+        if: false # fork: no Codecov token in arngory/quic-go (FORK.md, "CI")
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           report_type: test_results

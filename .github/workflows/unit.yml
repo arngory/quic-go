@@ -51,7 +51,7 @@ jobs:
       - name: Run benchmark tests
         run: go test -v -run=^$ -benchtime 0.5s -bench=. ./...
       - name: Upload coverage to Codecov
-        if: ${{ !cancelled() }}
+        if: false # fork: no Codecov token in arngory/quic-go (FORK.md, "CI")
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         env:
           OS: ${{ matrix.os }}
@@ -61,7 +61,7 @@ jobs:
           env_vars: OS,GO
           token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload test report to Codecov
-        if: ${{ !cancelled() }}
+        if: false # fork: no Codecov token in arngory/quic-go (FORK.md, "CI")
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         env:
           OS: ${{ matrix.os }}

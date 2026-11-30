@@ -242,6 +242,25 @@ What it found and left as it is:
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.
 
+## CI
+
+- **Checks** (`.github/workflows/checks.yml`, new, as raycontrol's, niko-server's and arngory/Xray-core's): "Commit
+  messages" (`.github/scripts/bare-refs.py`: no bare `#N` in the commits, the title or the description of a pull
+  request; in a fork GitHub links a bare `#N` to upstream's issues, so write `arngory/quic-go#N`) and "Secrets"
+  (gitleaks, rules in `.gitleaks.toml`, findings that are no secret in `.gitleaksignore`). Both take the pull
+  request's own commits (its first parents), not upstream's, whose `(#NNNN)` are upstream's own links. A pull request
+  that changes the checks themselves is merged by the owner.
+- **Kept as upstream has them**, on every push and pull request: `unit.yml` (Linux, Windows, macOS; Go 1.26 and 1.27;
+  race on Linux), `integration.yml`, `lint.yml` (golangci-lint, `go mod tidy`, `go fix`, the code generators,
+  gcassert, govulncheck on pull requests), `cross-compile.yml`, and `govulncheck.yml` (scheduled: GitHub runs no
+  schedule in a fork until it is turned on). Their Codecov uploads are off (`if: false`): the fork has no Codecov
+  token.
+- **Off, by hand only** (their triggers commented out, `workflow_dispatch` left; put the triggers back to turn one
+  on): `build-interop-docker.yml` (pushes quic-go's interop image to Docker Hub), `clusterfuzz-coverage.yml`,
+  `clusterfuzz-lite-batch.yml`, `clusterfuzz-lite-pr.yml`, `clusterfuzz-lite-prune.yml` (upstream's OSS-Fuzz and
+  Codecov credentials, and their corpus in quic-go/clusterfuzzlite-storage), `codspeed.yml` (CodSpeed's own
+  runners). Each says why at its `on:`. v0.64.1 has no BSD workflow.
+
 ## Working on it
 
 - `raycontrol/<upstream version>` is the fork's branch. A change goes there by a pull request from a branch of its

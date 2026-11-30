@@ -1,8 +1,12 @@
 name: ClusterFuzzLite PR fuzzing
+# fork: off in arngory/quic-go, by hand only (FORK.md, "CI"): its corpus is in quic-go/clusterfuzzlite-storage (secret CLUSTERFUZZ_LITE_STORAGE).
+# Upstream's triggers, to put back:
+# on:
+#   pull_request:
+#     paths:
+#       - '**'
+#   workflow_dispatch:
 on:
-  pull_request:
-    paths:
-      - '**'
   workflow_dispatch:
 
 permissions:
