@@ -10,6 +10,7 @@ package bbr
 
 import (
 	"math"
+	"math/bits"
 	"time"
 
 	"github.com/quic-go/quic-go/congestion"
@@ -28,6 +29,17 @@ const (
 	// BytesPerSecond is 1 byte per second
 	BytesPerSecond = 8 * BitsPerSecond
 )
+
+// mulDiv returns a*b/c without overflowing in between, at most math.MaxInt64
+// (fork: FORK.md, section 2).
+func mulDiv(a, b, c uint64) uint64 {
+	hi, lo := bits.Mul64(a, b)
+	if hi >= c {
+		return math.MaxInt64
+	}
+	q, _ := bits.Div64(hi, lo, c)
+	return min(q, math.MaxInt64)
+}
 
 // BandwidthFromDelta calculates the bandwidth from a number of bytes and a time delta
 func BandwidthFromDelta(bytes congestion.ByteCount, delta time.Duration) Bandwidth {

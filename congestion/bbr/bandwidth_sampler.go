@@ -866,7 +866,12 @@ func sentPacketToSendTimeState(sentPacket *connectionStateOnSentPacket, sendTime
 
 // BytesFromBandwidthAndTimeDelta calculates the bytes
 // from a bandwidth(bits per second) and a time delta
+//
+// fork: in 128 bits, as bits per second times nanoseconds overflows 64 from
+// 1 Gbit/s over 9.2 s (FORK.md, section 2).
 func bytesFromBandwidthAndTimeDelta(bandwidth Bandwidth, delta time.Duration) congestion.ByteCount {
-	return (congestion.ByteCount(bandwidth) * congestion.ByteCount(delta)) /
-		(congestion.ByteCount(time.Second) * 8)
+	if delta <= 0 {
+		return 0
+	}
+	return congestion.ByteCount(mulDiv(uint64(bandwidth), uint64(delta), uint64(time.Second)*8))
 }

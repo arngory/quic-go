@@ -171,6 +171,54 @@ rate), `bandwidth.go`, `doc.go`.
   `timeDeltaFromBytesAndBandwidth`; `enterStartupMode` without its unused argument. A `switch` on the window keeps a
   `nolint:exhaustive` (a window is no enum). One loop as `go fix` writes it.
 
+### Review
+
+Read against quiche's `bbr_sender.cc` and `bandwidth_sampler.cc` (the revision sing-quic names,
+`e7872fc9`). What it checks, and holds:
+
+- **Pacing gain cycle:** PROBE_BW cycles 1.25, 0.75, then six of 1.0, one phase a min RTT, starting at a random phase
+  but the 0.75 one; the 1.25 phase lasts until the bytes in flight reach 1.25 × BDP unless there is loss, the 0.75
+  phase ends early once they are down to the BDP. As quiche.
+- **Min RTT probing:** the min RTT expires after 10 s without a lower sample; then PROBE_RTT holds the window at 4
+  packets until the bytes in flight are below it plus a packet, then for 200 ms and a round trip, and goes back to
+  STARTUP or PROBE_BW; not entered when the connection is just leaving quiescence. As quiche. The min RTT is the
+  sampler's (ACK time minus send time, with the peer's ACK delay in it), as quiche's.
+- **Application-limited:** `OnAppLimited` (ignored while the window is full) starts the sampler's app-limited phase:
+  packets sent in it give app-limited samples, which only raise the bandwidth filter, never lower it, and do not count
+  for leaving STARTUP; the phase ends with the ACK of a packet sent after it. PROBE_RTT marks its own packets so.
+  When the connection calls `OnAppLimited` is section 1's part.
+- **Bandwidth sampler:** each acknowledged packet gives min(send rate, ack rate) against the last packet acknowledged
+  before it was sent, an infinite send rate when there was none in flight; the estimate is the maximum over 10 round
+  trips; ack aggregation (the max ack height, also over 10 rounds) is added to the window once the bandwidth is
+  found. Entries are kept until the least unacked packet passes them, as quiche (`RemoveObsoletePackets`).
+- **Recovery:** after STARTUP, a loss starts a round of packet conservation (window = bytes in flight + acknowledged),
+  then growth, until a round without loss: as quiche's BBRv1. Losses do not lower the bandwidth estimate, which is
+  why BBR keeps a lossy link full where NewReno does not.
+
+What it found, fixed here, each with a test in `congestion/bbr/overflow_test.go` that fails without the fix:
+
+- `bytesFromBandwidthAndTimeDelta` multiplied bits per second by nanoseconds in an int64, which overflows from
+  1 Gbit/s × 9.2 s (500 Mbit/s × 18 s). The ack aggregation tracker asks it for its epoch, which reaches back to the
+  last ACK before an idle period: after one, a garbage (often huge) ack height went into the window for 10 rounds.
+  quiche computes in microseconds, 1000 times further from it. Now in 128 bits (`mulDiv`).
+- `bdpFromRttAndBandwidth`: the same product, overflowing from 1 Gbit/s × 9.2 s of min RTT; same fix.
+- The pacer's budget: bytes per second times nanoseconds since the last packet, which overflows after 147 s idle at
+  500 Mbit/s into any value; sing-quic's guard caught only negative ones. One that came out below a packet left the
+  connection without budget while `TimeUntilSend` said it could send, so its run loop spun until the product wrapped
+  past it. Now in 128 bits, and a full burst after a long idle, as quic-go's own pacer (`timeScaledBandwidth`).
+
+What it found and left as it is:
+
+- The window is capped at quic-go's `MaxCongestionWindowPackets` (10000 packets: 12.5 MB at h3serve's 1250 bytes).
+  BBR's window in PROBE_BW is 2 × BDP plus the ack height, so a path holds its rate up to RTT ≈ 100 ms at
+  500 Mbit/s, 200 ms at 250. quiche caps BBR lower (2000 packets).
+- `BandwidthFromDelta` multiplies bytes by 1e9 in a uint64: it overflows from 18 GB in one sample, which does not
+  happen.
+- The modes are untyped constants (`bbrModeStartup = iota`), harmless.
+- PROBE_RTT costs about 2 % of the rate (200 ms at 4 packets every 10 s), as BBRv1 does; BBRv1 is known to take more
+  than its share next to loss-based flows (Cubic, Reno) on shallow buffers.
+- ECN: BBRv1 does not react to CE; section 1 turns ECN off for it.
+
 ### Tests
 
 - `congestion/bbr/bbr_sender_test.go` (`go test ./congestion/bbr/`): Hysteria's two `SetMaxDatagramSize` tests (MIT,
@@ -181,6 +229,7 @@ rate), `bandwidth.go`, `doc.go`.
   DRAIN, PROBE_BW (gains 1.25, 0.75, 1) and PROBE_RTT, and keeps the smoothed RTT under 2.5 RTT. With random loss
   (56 ms 0.05 %, 20 ms 0.01 %, 56 ms 1 %) it keeps over 90 % of the link, while NewReno falls to 15.9, 82.3 and
   2.9 Mbit/s.
+- `congestion/bbr/overflow_test.go`: the overflows the review found.
 - `integrationtests/self/congestion_control_test.go`, `TestCongestionControlBBR`: an 8 MB download from a server with
   `bbr.New` over a simulated link with 1 % loss.
 

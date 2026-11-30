@@ -51,11 +51,18 @@ func (p *Pacer) Budget(now monotime.Time) congestion.ByteCount {
 	if p.lastSentTime.IsZero() {
 		return p.maxBurstSize()
 	}
-	budget := p.budgetAtLastSent + (p.getBandwidth()*congestion.ByteCount(now.Sub(p.lastSentTime).Nanoseconds()))/1e9
-	if budget < 0 { // protect against overflows
-		budget = congestion.ByteCount(1<<62 - 1)
+	// fork: in 128 bits; bytes per second times nanoseconds overflowed 64 after
+	// 147 s at 500 Mbit/s, into any value (FORK.md, section 2)
+	delta := now.Sub(p.lastSentTime)
+	if delta <= 0 {
+		return min(p.maxBurstSize(), p.budgetAtLastSent)
 	}
-	return min(p.maxBurstSize(), budget)
+	added := congestion.ByteCount(mulDiv(uint64(p.getBandwidth()), uint64(delta), 1e9))
+	maxBurst := p.maxBurstSize()
+	if added >= maxBurst {
+		return maxBurst
+	}
+	return min(maxBurst, p.budgetAtLastSent+added)
 }
 
 func (p *Pacer) maxBurstSize() congestion.ByteCount {
