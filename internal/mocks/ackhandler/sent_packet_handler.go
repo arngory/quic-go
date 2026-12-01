@@ -638,3 +638,39 @@ func (c *MockSentPacketHandlerTimeUntilSendCall) DoAndReturn(f func() monotime.T
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// UpdateAppLimited mocks base method.
+func (m *MockSentPacketHandler) UpdateAppLimited(now monotime.Time, hasPendingData bool) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "UpdateAppLimited", now, hasPendingData)
+}
+
+// UpdateAppLimited indicates an expected call of UpdateAppLimited.
+func (mr *MockSentPacketHandlerMockRecorder) UpdateAppLimited(now, hasPendingData any) *MockSentPacketHandlerUpdateAppLimitedCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAppLimited", reflect.TypeOf((*MockSentPacketHandler)(nil).UpdateAppLimited), now, hasPendingData)
+	return &MockSentPacketHandlerUpdateAppLimitedCall{Call: call}
+}
+
+// MockSentPacketHandlerUpdateAppLimitedCall wrap *gomock.Call
+type MockSentPacketHandlerUpdateAppLimitedCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSentPacketHandlerUpdateAppLimitedCall) Return() *MockSentPacketHandlerUpdateAppLimitedCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSentPacketHandlerUpdateAppLimitedCall) Do(f func(monotime.Time, bool)) *MockSentPacketHandlerUpdateAppLimitedCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSentPacketHandlerUpdateAppLimitedCall) DoAndReturn(f func(monotime.Time, bool)) *MockSentPacketHandlerUpdateAppLimitedCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
