@@ -328,6 +328,7 @@ var newConnection = func(
 		s.conn.capabilities().ECN,
 		s.receivedPacketHandler.IgnorePacketsBelow,
 		s.perspective,
+		s.config.CongestionControl, // fork
 		s.qlogger,
 		s.logger,
 	)
@@ -465,6 +466,7 @@ var newClientConnection = func(
 		s.conn.capabilities().ECN,
 		s.receivedPacketHandler.IgnorePacketsBelow,
 		s.perspective,
+		s.config.CongestionControl, // fork
 		s.qlogger,
 		s.logger,
 	)
@@ -730,6 +732,9 @@ runLoop:
 		if err := c.triggerSending(now); err != nil {
 			c.setCloseError(&closeError{err: err})
 			break runLoop
+		}
+		if c.config.CongestionControl != nil { // fork: FORK.md, section 1
+			c.sentPacketHandler.UpdateAppLimited(now, c.hasPendingData())
 		}
 		if c.sendQueue.WouldBlock() {
 			// The send queue is still busy sending out packets. Wait until there's space to enqueue new packets.

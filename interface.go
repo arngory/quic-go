@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/quic-go/quic-go/congestion"
 	"github.com/quic-go/quic-go/internal/handshake"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/qlogwriter"
@@ -195,6 +196,13 @@ type Config struct {
 	EnableStreamResetPartialDelivery bool
 
 	Tracer func(ctx context.Context, isClient bool, connID ConnectionID) qlogwriter.Trace
+
+	// CongestionControl, if set, makes the congestion controller of each
+	// connection, in place of quic-go's own NewReno: for example bbr.New, of
+	// package github.com/quic-go/quic-go/congestion/bbr. A connection with it
+	// sends no ECN marks. This is a change of the arngory/quic-go fork, see
+	// FORK.md.
+	CongestionControl congestion.NewFunc
 }
 
 // ClientInfo contains information about an incoming connection attempt.

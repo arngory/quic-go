@@ -1,0 +1,2 @@
+# Findings of gitleaks that are no secret (checks.yml, job Secrets, reads this file as the fork's branch has it). One
+# line a finding: commit:file:rule:line, with why above it.

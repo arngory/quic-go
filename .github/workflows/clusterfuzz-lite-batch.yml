@@ -1,7 +1,11 @@
 name: ClusterFuzzLite batch fuzzing
+# fork: off in arngory/quic-go, by hand only (FORK.md, "CI"): it keeps its corpus in quic-go/clusterfuzzlite-storage (secret CLUSTERFUZZ_LITE_STORAGE).
+# Upstream's triggers, to put back:
+# on:
+#   schedule:
+#     - cron: '0 0/6 * * *'
+#   workflow_dispatch:
 on:
-  schedule:
-    - cron: '0 0/6 * * *'
   workflow_dispatch:
 
 permissions:
