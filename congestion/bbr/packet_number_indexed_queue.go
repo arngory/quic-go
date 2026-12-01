@@ -178,6 +178,8 @@ func (p *packetNumberIndexedQueue[T]) clearup() {
 	}
 	if p.entries.Empty() {
 		p.firstPacket = invalidPacketNumber
+		// fork: nothing in flight, nothing held (FORK.md, section 2)
+		p.entries.Clear()
 	}
 }
 
