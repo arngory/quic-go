@@ -1,7 +1,9 @@
 # What this fork carries
 
-The fork is upstream [quic-go/quic-go](https://github.com/quic-go/quic-go) **v0.64.1** (`ed90516`) plus the changes
-below (branch `raycontrol/v0.64.1`), for raycontrol's naive HTTP/3 server (`internal/h3serve`). The module path stays
+The fork is upstream [quic-go/quic-go](https://github.com/quic-go/quic-go) **v0.66.0** (`d08d866`) plus the changes
+below (branch `raycontrol/v0.66.0`), for raycontrol's naive HTTP/3 server (`internal/h3serve`). The changes were first
+made on v0.64.1 (branch `raycontrol/v0.64.1`, which stays: raycontrol's releases before this one are built from its
+pins) and ported here; "The port to v0.66.0" below says what the port changed. The module path stays
 `github.com/quic-go/quic-go`, so that a `replace` swaps the fork in for everything in a build that imports quic-go.
 Each change is written to be rebased: new files where it could be, and in upstream's files only the narrow hooks
 listed here. A hook is marked `// fork` in the code.
@@ -10,7 +12,8 @@ After a rebase, run what "Tests" names for each change.
 
 ## 1. A congestion controller of the application's: `Config.CongestionControl`
 
-Why: upstream quic-go has one congestion controller, NewReno (its `cubicSender` with `reno` set), and it collapses on
+Why: upstream quic-go has one congestion controller, NewReno (`renoSender`; `cubicSender` with `reno` set up to
+v0.64.1), and it collapses on
 a lossy path. In raycontrol's lab (500 Mbit/s, RTT 56 ms, 0.05 % loss) a download over quic-go fell from 334 to
 20–30 Mbit/s within seconds and stayed there, while TCP with BBR on the same link held 452 (raycontrol
 `docs/spec/speed-v1.md`, §2.2). The fork lets the application put another controller in its place.
@@ -28,10 +31,14 @@ a lossy path. In raycontrol's lab (500 Mbit/s, RTT 56 ms, 0.05 % loss) a downloa
 - `internal/ackhandler/congestion_plugged.go` (new): `pluggedCongestion` sits where the `sentPacketHandler` keeps
   NewReno and takes the same per-packet calls, so the handler's ACK, loss and pacing paths stay upstream's. It
   gathers what one ACK or one firing of the loss timer decides into one `CongestionEvent`, and the handler ends the
-  event (`endCongestionEvent`).
+  event (`endCongestionEvent`). The internal interface (`internal/congestion.SendAlgorithm`) passes no bytes since
+  v0.66.0: `pluggedCongestion` reads the handler's bytes in flight through a pointer (`OnPacketSent`,
+  `TimeUntilSend`), and an acknowledged or lost packet reaches it with its size through the handler's
+  `congestionAcked` and `congestionLost`, which call upstream's `OnPacketAcked` and `OnCongestionEvent` for NewReno.
 - Hooks in `internal/ackhandler/sent_packet_handler.go`: `NewSentPacketHandler` takes the `congestion.NewFunc`
-  (nil: NewReno), and makes the controller in `setCongestion`, also used by `MigratedPath`; `endCongestionEvent` at
-  the end of `ReceivedAck` and of the loss timer in `OnLossDetectionTimeout`; `neuterPacket` where a packet leaves the
+  (nil: NewReno), and makes the controller in `setCongestion`, also used by `MigratedPath`; `congestionAcked` and
+  `congestionLost` in place of the two calls of NewReno for an acknowledged and a lost packet; `endCongestionEvent`
+  at the end of `ReceivedAck` and of the loss timer in `OnLossDetectionTimeout`; `neuterPacket` where a packet leaves the
   bytes in flight neither acknowledged nor lost (`DropPackets`, `QueueProbePacket`, `ResetForRetry`) and for a lost
   Path MTU probe; `UpdateAppLimited`. `internal/ackhandler/interfaces.go` has `UpdateAppLimited`, and the mock in
   `internal/mocks/ackhandler` is regenerated for it.
@@ -59,18 +66,20 @@ a lossy path. In raycontrol's lab (500 Mbit/s, RTT 56 ms, 0.05 % loss) a downloa
   to send. If it had none while the controller and the pacer would have let it send, and still had none 2 ms later
   (the burst quic-go's pacer allows), `OnAppLimited` is called before the next packet. Below 2 ms the gap is the
   application not keeping up with the pacer between two `Write`s (a stream hands the framer one `Write` at a time),
-  not an underused path. A stream blocked by flow control does not count as having data: one that sends a
-  STREAM_DATA_BLOCKED leaves the framer's queue (`popStreamFrame` says it has no more data) until a MAX_STREAM_DATA
-  queues it again, and the connection's own window is checked; so the samples of a sender limited by the peer's flow
-  control are application-limited, as they should be for BBR. Except: a stream queued again by a later `Write` or
-  `Close` while its window is still 0, after its STREAM_DATA_BLOCKED, gets no frame and no new BLOCKED
-  (`popNewStreamFrameForPacket` with nothing to send: `maxDataLen == 0`) and stays in the queue, counting as having
-  data until the window opens.
+  not an underused path. A stream blocked by flow control does not count as having data: once its own window is
+  used up it leaves the framer's queue (`sendStateIdle`) until a MAX_STREAM_DATA, or a later `Write` or `Close`,
+  queues it again, and the next attempt to send takes it out again if the window is still used up; one blocked by
+  the connection's window waits outside the queues (`connBlockedStreams`), and the connection's window is checked
+  besides. So the samples of a sender limited by the peer's flow control are application-limited, as they should be
+  for BBR. (v0.64.1 had an exception: a stream queued again by a `Write` with its window still 0 stayed in the queue,
+  counting as having data until the window opened. v0.66.0's framer has none; `TestFramerStreamBlockedNoStreamData`.)
 - **Pacing:** the controller paces (`TimeUntilSend`, `HasPacingBudget`), as NewReno does with its pacer; the handler's
   `SendMode` and `TimeUntilSend` ask it, unchanged.
 - **ECN:** a connection with a controller of the application's sends no ECN marks (`ECNMode` returns
   `ECNUnsupported`). The interface has no signal for ECN-CE, and a sender that marks ECT has to react to CE (RFC
-  9002, 7.1); quiche's BBRv1 likewise turns ECT off (`EnableECT0` returns false).
+  9002, 7.1); quiche's BBRv1 likewise turns ECT off (`EnableECT0` returns false). It has no ECN tracker either, so
+  v0.66.0's ECN validation changes (revalidation after a migration, CE marks of the old path ignored, lost ACK-only
+  packets counted) do not reach it.
 - **Packet size:** `SetMaxDatagramSize` only ever raises the size. The one decrease quic-go makes, a client whose
   first Initial was too large for its socket falling back to 1200 bytes, comes before anything was acknowledged: the
   controller is made anew with the smaller size then.
@@ -78,8 +87,12 @@ a lossy path. In raycontrol's lab (500 Mbit/s, RTT 56 ms, 0.05 % loss) a downloa
   updates before it reports an ACK.
 - **Path migration:** as upstream resets NewReno (RFC 9000, 9.4), the controller is made anew with
   `Config.CongestionControl`, and hears nothing of the packets sent before.
-- **Statistics:** `ConnectionStats.CongestionWindow`, `PacketsLost` and `BytesLost` are kept as NewReno keeps them.
-  NewReno's qlog `congestion_state_updated` events have no counterpart.
+- **Statistics:** `ConnectionStats.CongestionWindow`, `PacketsLost` and `BytesLost` are the `sentPacketHandler`'s since
+  v0.66.0, for NewReno and a plugged controller alike: the window is read from the controller after each ACK, loss
+  timer, size change and migration. Since v0.66.0 `PacketsLost` and `BytesLost` leave out spurious losses (a packet
+  declared lost and then acknowledged) and ECN-CE marks. The controller still hears of every declared loss in the
+  event and of none of the spurious ones afterwards (`OnSpuriousLoss` is not passed on, as before), so what BBR sees
+  of losses (its recovery, its sampler's bytes lost) is what it saw on v0.64.1; only the statistics differ. NewReno's qlog `congestion_state_updated` events have no counterpart.
 - **Threads:** the controller is called from the connection's run loop only.
 
 ### Why a `Config` option, not sagernet's `Conn.SetCongestionControl`
@@ -121,8 +134,9 @@ connection and has `OnSpuriousLoss`; differences, besides the `Config` option:
   `QueueProbePacket`, a lost Path MTU probe, a Retry, and an ACK that acknowledges nothing new but a spurious loss,
   whose raised time threshold declares packets lost (a loss-only event); a new controller after a migration; packet
   size raised, lowered before an ACK, lowered after one; application-limited reporting.
-- `congestion_fork_test.go` (`go test . -run TestConfigCongestionControl`): the option survives `Clone` and
-  `populateConfig`.
+- `congestion_fork_test.go` (`go test . -run 'TestConfigCongestionControl|TestFramerStreamBlockedNoStreamData'`): the
+  option survives `Clone` and `populateConfig`; a stream blocked by its own flow control is not counted as having
+  data.
 - `integrationtests/self/congestion_control_test.go` (`go test ./integrationtests/self/ -run TestCongestionControl`):
   a 4 MB download over a simulated link with 1 % loss, the server with a controller of the test's.
 - Upstream's tests: `NewSentPacketHandler` takes one argument more in `sent_packet_handler_test.go` (nil), and
@@ -273,7 +287,8 @@ What it found and left as it is:
   2.9 Mbit/s. The link's losses and BBR's gain cycle are seeded, so the test is deterministic. Over 20 other seeds
   BBR had 98.4 (no loss), 98.1, 98.6 and 97.2–97.3 Mbit/s, the smoothed RTT without loss at most 52.4 ms (the bound
   is 100), and NewReno 9.7–17.4, 72.7–96.6 and 2.5–3.5: the thresholds are BBR over 90 Mbit/s, and over 3 times,
-  1 time and 10 times NewReno's.
+  1 time and 10 times NewReno's. On v0.66.0 NewReno is upstream's `renoSender`, driven through its new calls; the
+  seeded run gives the same numbers as on v0.64.1, BBR's and NewReno's.
 - `congestion/bbr/overflow_test.go`: what the review found, below: the overflows (with `mulDiv`'s saturation and the
   pacer's burst), the ack height after a pause, a negative RTT sample.
 - The test files carry the package's license; `bbr_sender_test.go` also carries Hysteria's MIT notice in full for
@@ -315,6 +330,58 @@ Neither starves the other; the sum is the link. At 20 ms without loss QUIC start
 first 5 s) and ends behind (about 160 to 320 in the last 5): two BBRv1 flows drift like this as their bandwidth probes
 and PROBE_RTTs interleave; 40 s does not show where it settles.
 
+## The port to v0.66.0
+
+2026-12-01, from `raycontrol/v0.64.1` at `b917f11` onto upstream's tag v0.66.0 (`d08d866`, 239 commits after v0.64.1),
+one commit for each of the old branch's, with the same titles but for "on v0.66.0":
+
+- **deps** (arngory/quic-go#2): v0.66.0 still requires golang.org/x/net v0.56.0; v0.57.0 as before.
+- **congestion: a pluggable controller and BBR** (arngory/quic-go#1): two conflicts, both in
+  `sent_packet_handler.go` and its test, from upstream's rework of `internal/congestion`: Cubic is gone, NewReno is
+  `renoSender`, and `SendAlgorithm` lost the bytes of `OnPacketSent`, `OnPacketAcked`, `OnCongestionEvent` and
+  `TimeUntilSend` and the debug interface; the connection's statistics moved to the `sentPacketHandler`. Section 1's
+  hook now hands `pluggedCongestion` what the interface no longer carries (the bytes in flight by pointer, a packet's
+  size through `congestionAcked` and `congestionLost`) and leaves the statistics to the handler. What the controller
+  hears is unchanged, call by call; `congestion/bbr` is byte for byte the old branch's but `sim_test.go`'s NewReno
+  adapter.
+- **the sampler's queues allocated on first use** (arngory/quic-go#3) and **shrink as they empty**
+  (arngory/quic-go#4): no conflicts. `congestion_fork.go`'s comment follows v0.66.0's framer (section 1,
+  application-limited), with `TestFramerStreamBlockedNoStreamData`.
+- This file.
+
+Upstream changes that meet the fork's, and what they do to it:
+
+- `internal/congestion`'s interface and the statistics: above. `PacketsLost` and `BytesLost` no longer count
+  spurious losses (quic-go/quic-go#6169); BBR hears of losses as before (section 1, statistics).
+- ECN: revalidated after a migration, CE marks for the old path ignored (quic-go/quic-go#6206,
+  quic-go/quic-go#6219), and validation fixes (quic-go/quic-go#6149 and others): none of it runs with a plugged
+  controller, which has no ECN.
+- The framer: streams blocked by flow control leave the send queues (quic-go/quic-go#6357), and DATA_BLOCKED goes
+  out only when a stream has data: section 1's application-limited detection has no exception left.
+- DATAGRAM frames packed several to a packet and sent after control frames and retransmissions
+  (quic-go/quic-go#5961, quic-go/quic-go#5970): `hasPendingData` still counts a queued DATAGRAM as data.
+- The run loop no longer stalls when the send queue frees up between two checks (quic-go/quic-go#6223): the
+  `UpdateAppLimited` hook stays after `triggerSending`, where it was.
+- NewReno's pacer now starts at the connection's packet size rather than 1280 bytes; BBR's own pacer always did.
+- `MaxCongestionWindowPackets` is still 10000 (section 2, review).
+
+Tests on the port: `go test -race ./...` in the root module, all packages passing; `go generate` up to date
+(`.github/workflows/go-generate.sh`); the BBR simulation and memory tests as on the old branch
+(`TestSenderHeap` 1008 bytes a sender).
+
+Lab, old branch against this one (2026-12-01, a 48-core workstation, not CZ): the bench of section 2's lab, built
+once against `b917f11` and once against this branch; two network namespaces of an unprivileged user namespace joined
+by a veth, netem on both ends as in section 2 (500 Mbit/s, `limit 100000`); QUIC BBR only, one 30 s download a run,
+the two builds in turn, three runs each. Average Mbit/s:
+
+| RTT, loss | `b917f11` (v0.64.1) | this branch (v0.66.0) |
+|---|---|---|
+| 56 ms, 0.05 % | 416.4, 424.1, 428.2 | 422.0, 424.2, 410.2 |
+| 20 ms, 0.01 % | 464.5, 464.3, 464.3 | 464.5, 464.4, 463.8 |
+| 56 ms, 0 % | 452.3, 457.9, 458.0 | 456.0, 458.0, 457.1 |
+
+The same within a run's spread, PROBE_RTT's dip every 10 s in both. CZ's 1-vCPU lab is the one section 2 reports.
+
 ## CI
 
 - **Checks** (`.github/workflows/checks.yml`, new, as raycontrol's, niko-server's and arngory/Xray-core's): "Commit
@@ -334,20 +401,29 @@ and PROBE_RTTs interleave; 40 s does not show where it settles.
   on): `build-interop-docker.yml` (pushes quic-go's interop image to Docker Hub), `clusterfuzz-coverage.yml`,
   `clusterfuzz-lite-batch.yml`, `clusterfuzz-lite-pr.yml`, `clusterfuzz-lite-prune.yml` (upstream's OSS-Fuzz and
   Codecov credentials, and their corpus in quic-go/clusterfuzzlite-storage), `codspeed.yml` (CodSpeed's own
-  runners). Each says why at its `on:`. v0.64.1 has no BSD workflow.
+  runners). Each says why at its `on:`.
+- **New in v0.66.0, kept on as upstream has it:** `bsd.yml` (pull requests and pushes to `master`/`release-*`): the
+  tests of `internal/udp`, cross-compiled and run in FreeBSD 15.1 and OpenBSD 8.0 VMs on GitHub's Linux runners
+  (`cross-platform-actions/action`, pinned by commit), no secrets. raycontrol runs on Linux only; turn it off like the
+  ones above if its VMs prove unreliable. The Go build cache actions upstream added (`.github/actions/go-cache-*`)
+  save and prune caches only on pushes to `master`, which the fork's branches are not.
 
 ## Who pins it
 
 raycontrol takes the fork by a `replace` of upstream's module in its `go.mod`, by commit (a pseudo-version of this
-branch), so that its naive h3 server (`internal/h3serve`) can set `CongestionControl: bbr.New`. Not pinned yet.
-A release is rebuilt from its pin, so the branches that hold pins are never rewritten or deleted.
+branch), so that its naive h3 server (`internal/h3serve`) can set `CongestionControl: bbr.New`. raycontrol
+v0.37.1, the first release with the fork, pins `raycontrol/v0.64.1` at `b917f11` (arngory/raycontrol#153); the
+releases after it pin this branch, at its head once pushed. A release is rebuilt from its pin, so the branches that
+hold pins are never rewritten or deleted.
 
 ## Working on it
 
 - `raycontrol/<upstream version>` is the fork's branch. A change goes there by a pull request from a branch of its
   own, with its tests and its section in this file.
-- A new upstream version is a new branch: upstream's tag with the fork's commits rebased onto it
-  (`git switch -c raycontrol/vX.Y.Z raycontrol/v0.64.1 && git rebase --onto vX.Y.Z v0.64.1`). Conflicts to expect:
-  the arguments of `NewSentPacketHandler` (here and in its tests), the places in `sent_packet_handler.go` that call
-  the controller, and the run loop in `connection.go`. Then `go generate ./...` (the mock of `SentPacketHandler`), and
-  the tests named in each section. The old branch stays: raycontrol's releases are built from their pins.
+- A new upstream version is a new branch: upstream's tag with the fork's commits on it, one by one
+  (`git switch -c raycontrol/vX.Y.Z vX.Y.Z`, then `git cherry-pick` each of the previous branch's commits after its
+  base, as was done for v0.66.0). Conflicts to expect: the arguments of `NewSentPacketHandler` (here and in its
+  tests), the places in `sent_packet_handler.go` that call the controller, `internal/congestion`'s interface, which
+  `pluggedCongestion` implements, and the run loop in `connection.go`. Then `go generate ./...` (the mock of
+  `SentPacketHandler`; `.github/workflows/go-generate.sh` checks it as lint does), and the tests named in each
+  section. The old branch stays: raycontrol's releases are built from their pins.
