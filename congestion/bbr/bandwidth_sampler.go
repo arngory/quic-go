@@ -17,11 +17,7 @@ import (
 	"github.com/quic-go/quic-go/internal/monotime"
 )
 
-const (
-	infRTT                             = time.Duration(math.MaxInt64)
-	defaultConnectionStateMapQueueSize = 256
-	defaultCandidatesBufferSize        = 256
-)
+const infRTT = time.Duration(math.MaxInt64)
 
 type roundTripCount uint64
 
@@ -502,18 +498,17 @@ type bandwidthSampler struct {
 	limitMaxAckHeightTrackerBySendRate bool
 }
 
+// The connection state map and the a0 candidates start empty and grow as they
+// fill (fork: quiche, and the port, made them with 256 entries each, about
+// 30 KiB for a connection that has sent nothing; FORK.md, section 2).
 func newBandwidthSampler(maxAckHeightTrackerWindowLength roundTripCount) *bandwidthSampler {
-	b := &bandwidthSampler{
+	return &bandwidthSampler{
 		maxAckHeightTracker:  newMaxAckHeightTracker(maxAckHeightTrackerWindowLength),
-		connectionStateMap:   newPacketNumberIndexedQueue[connectionStateOnSentPacket](defaultConnectionStateMapQueueSize),
+		connectionStateMap:   newPacketNumberIndexedQueue[connectionStateOnSentPacket](),
 		lastSentPacket:       invalidPacketNumber,
 		lastAckedPacket:      invalidPacketNumber,
 		endOfAppLimitedPhase: invalidPacketNumber,
 	}
-
-	b.a0Candidates.Init(defaultCandidatesBufferSize)
-
-	return b
 }
 
 func (b *bandwidthSampler) MaxAckHeight() congestion.ByteCount {

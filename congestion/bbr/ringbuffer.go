@@ -9,17 +9,16 @@
 
 package bbr
 
+// minRingBufferSize is the capacity of a ring buffer's first allocation.
+const minRingBufferSize = 8
+
 // A RingBuffer is a ring buffer.
-// It acts as a heap that doesn't cause any allocations.
+// It allocates on its first PushBack, then only when it is full, doubling its
+// capacity: a connection that sends a few packets holds a few entries.
 type RingBuffer[T any] struct {
 	ring             []T
 	headPos, tailPos int
 	full             bool
-}
-
-// Init preallocs a buffer with a certain size.
-func (r *RingBuffer[T]) Init(size int) {
-	r.ring = make([]T, size)
 }
 
 // Len returns the number of elements in the ring buffer.
@@ -109,7 +108,7 @@ func (r *RingBuffer[T]) grow() {
 	oldRing := r.ring
 	newSize := len(oldRing) * 2
 	if newSize == 0 {
-		newSize = 1
+		newSize = minRingBufferSize // fork: allocated on first use (FORK.md, section 2)
 	}
 	r.ring = make([]T, newSize)
 	headLen := copy(r.ring, oldRing[r.headPos:])
