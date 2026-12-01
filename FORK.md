@@ -3,7 +3,7 @@
 The fork is upstream [quic-go/quic-go](https://github.com/quic-go/quic-go) **v0.66.0** (`d08d866`) plus the changes
 below (branch `raycontrol/v0.66.0`), for raycontrol's naive HTTP/3 server (`internal/h3serve`). The changes were first
 made on v0.64.1 (branch `raycontrol/v0.64.1`, which stays: raycontrol's releases before this one are built from its
-pins) and ported here; "The port to v0.66.0" below says what the port changed. The module path stays
+pins) and ported here in arngory/quic-go#5; "The port to v0.66.0" below says what the port changed. The module path stays
 `github.com/quic-go/quic-go`, so that a `replace` swaps the fork in for everything in a build that imports quic-go.
 Each change is written to be rebased: new files where it could be, and in upstream's files only the narrow hooks
 listed here. A hook is marked `// fork` in the code.
