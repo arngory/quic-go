@@ -330,6 +330,24 @@ Neither starves the other; the sum is the link. At 20 ms without loss QUIC start
 first 5 s) and ends behind (about 160 to 320 in the last 5): two BBRv1 flows drift like this as their bandwidth probes
 and PROBE_RTTs interleave; 40 s does not show where it settles.
 
+## 3. How much of a stream was read: `ReceiveStream.ReadOffset`
+
+Why: a plain RESET_STREAM (no RESET_STREAM_AT) discards what was received and not read yet: `Read` returns the
+reset at once (`isRemoteCancellationEffective`). Niko up to 1.69.1 ends every upload with STOP_SENDING and
+RESET_STREAM, a close as well as a reset, and raycontrol's naive node passes such an end on to the destination as a
+FIN only when nothing was dropped; a tail the reset dropped is a RST (arngory/raycontrol#192). The final size was
+known (`SetReceiveFinalSizeCallback`); how much the application had read was not.
+
+### The hook
+
+- `receive_stream.go`: `ReceiveStream.ReadOffset`, `readPos` under the stream's lock. `stream.go`:
+  `Stream.ReadOffset`, its receive side's. Both marked `// fork`.
+
+### Tests
+
+`go test -run TestReceiveStreamReadOffset .`: 2 bytes of 6 read, a Peek moves nothing, a reset of final size 6 leaves
+the offset at 2 against a final size of 6.
+
 ## The port to v0.66.0
 
 2026-12-01, from `raycontrol/v0.64.1` at `b917f11` onto upstream's tag v0.66.0 (`d08d866`, 239 commits after v0.64.1),

@@ -111,7 +111,7 @@ func (s *ReceiveStream) SetReceiveFinalSizeCallback(callback func(int64)) {
 // the final size (see [ReceiveStream.SetReceiveFinalSizeCallback]) it
 // tells whether a RESET_STREAM dropped data that was never read: such a
 // reset discards what was received but not read yet.
-func (s *ReceiveStream) ReadOffset() int64 {
+func (s *ReceiveStream) ReadOffset() int64 { // fork: FORK.md, section 3
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return int64(s.readPos)

@@ -186,7 +186,7 @@ func (s *Stream) SetReceiveFinalSizeCallback(callback func(int64)) {
 
 // ReadOffset is how many bytes of the receive side Read has returned.
 // See [ReceiveStream.ReadOffset] for more details.
-func (s *Stream) ReadOffset() int64 {
+func (s *Stream) ReadOffset() int64 { // fork: FORK.md, section 3
 	return s.receiveStr.ReadOffset()
 }
 
