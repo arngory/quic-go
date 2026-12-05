@@ -107,6 +107,16 @@ func (s *ReceiveStream) SetReceiveFinalSizeCallback(callback func(int64)) {
 	s.mutex.Unlock()
 }
 
+// ReadOffset is how many bytes of the stream Read has returned. Against
+// the final size (see [ReceiveStream.SetReceiveFinalSizeCallback]) it
+// tells whether a RESET_STREAM dropped data that was never read: such a
+// reset discards what was received but not read yet.
+func (s *ReceiveStream) ReadOffset() int64 {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return int64(s.readPos)
+}
+
 // Read reads data from the stream.
 // Read can be made to time out using [ReceiveStream.SetReadDeadline].
 // If the stream was canceled, the error is a [StreamError].
