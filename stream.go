@@ -184,6 +184,12 @@ func (s *Stream) SetReceiveFinalSizeCallback(callback func(int64)) {
 	s.receiveStr.SetReceiveFinalSizeCallback(callback)
 }
 
+// ReadOffset is how many bytes of the receive side Read has returned.
+// See [ReceiveStream.ReadOffset] for more details.
+func (s *Stream) ReadOffset() int64 { // fork: FORK.md, section 3
+	return s.receiveStr.ReadOffset()
+}
+
 // The Context is canceled as soon as the write-side of the stream is closed.
 // See [SendStream.Context] for more details.
 func (s *Stream) Context() context.Context {

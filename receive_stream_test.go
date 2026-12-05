@@ -107,6 +107,37 @@ func TestReceiveStreamReadData(t *testing.T) {
 	require.Equal(t, []byte{'f', 'o', 'o', 'b', 'a', 'z'}, b)
 }
 
+func TestReceiveStreamReadOffset(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockSender := NewMockStreamSender(mockCtrl)
+	mockSender.EXPECT().onHasStreamControlFrame(gomock.Any(), gomock.Any()).AnyTimes()
+	mockSender.EXPECT().onStreamCompleted(gomock.Any()).AnyTimes()
+	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	require.Zero(t, str.ReadOffset())
+
+	now := monotime.Now()
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar")}, now))
+	b := make([]byte, 2)
+	n, err := (&readerWithTimeout{Reader: str, Timeout: time.Second}).Read(b)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, int64(2), str.ReadOffset())
+	// a Peek reads nothing
+	_, err = (&peekerWithTimeout{Peeker: str, Timeout: time.Second}).Peek(b)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), str.ReadOffset())
+
+	// a reset drops the 4 bytes not read: the read offset says so against
+	// the final size
+	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 0x10c, FinalSize: 6}, now))
+	_, err = (&readerWithTimeout{Reader: str, Timeout: time.Second}).Read(b)
+	require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 0x10c, Remote: true})
+	require.Equal(t, int64(2), str.ReadOffset())
+	var final int64
+	str.SetReceiveFinalSizeCallback(func(n int64) { final = n })
+	require.Equal(t, int64(6), final)
+}
+
 func TestReceiveStreamPeekData(t *testing.T) {
 	mockFC := newTestStreamFlowController(42)
 	str := newReceiveStream(42, nil, mockFC)
