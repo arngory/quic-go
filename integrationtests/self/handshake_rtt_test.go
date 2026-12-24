@@ -48,7 +48,7 @@ func testHandshakeRTTRetry(t *testing.T, doRetry bool) {
 
 func TestHandshakeRTTHelloRetryRequest(t *testing.T) {
 	tlsConf := getTLSConfig()
-	tlsConf.CurvePreferences = []tls.CurveID{tls.CurveP384}
+	tlsConf.CurvePreferences = []tls.CurveID{tls.CurveP521} // not P-384: Go 1.27.5 sends a share of it
 	var helloRetryRequest bool
 	tlsConf.GetCertificate = func(info *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		helloRetryRequest = info.HelloRetryRequest
