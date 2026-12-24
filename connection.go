@@ -935,14 +935,19 @@ func (c *Conn) switchToNewPath(tr *Transport, now monotime.Time) {
 	c.sentPacketHandler.MigratedPath(now, initialPacketSize)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 	c.mtuDiscoverer.Reset(initialPacketSize, c.maxMTU())
-	c.conn = newSendConn(tr.conn, c.conn.RemoteAddr(), udp.PacketInfo{}, utils.DefaultLogger) // TODO: find a better way
+	conn := newSendConn(tr.conn, c.conn.RemoteAddr(), udp.PacketInfo{}, utils.DefaultLogger) // TODO: find a better way
+	// ConnectionState, LocalAddr and RemoteAddr read it from other goroutines.
+	c.connStateMutex.Lock()
+	c.conn = conn
+	c.connStateMutex.Unlock()
 	if !c.config.DisablePathMTUDiscovery && c.conn.capabilities().DF {
 		c.mtuDiscoverer.Start(now)
 	}
 	c.sendQueue.Close()
-	c.sendQueue = newSendQueue(c.conn)
+	queue := newSendQueue(c.conn)
+	c.sendQueue = queue
 	go func() {
-		if err := c.sendQueue.Run(); err != nil {
+		if err := queue.Run(); err != nil { // not c.sendQueue: the next migration replaces it
 			c.destroyImpl(err)
 		}
 	}()
@@ -1250,7 +1255,7 @@ func (c *Conn) handleShortHeaderPacket(
 
 	// Only the client can migrate between paths, so only the server receives packets from different addresses.
 	// The path is created before handling the frames, so that the packet can be logged with the path's tuple.
-	checkPath := c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.RemoteAddr())
+	checkPath := c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.conn.RemoteAddr())
 	if checkPath {
 		if c.pathManager == nil {
 			c.pathManager = newPathManager(
@@ -3216,10 +3221,18 @@ func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 }
 
 // LocalAddr returns the local address of the QUIC connection.
-func (c *Conn) LocalAddr() net.Addr { return c.conn.LocalAddr() }
+func (c *Conn) LocalAddr() net.Addr {
+	c.connStateMutex.Lock()
+	defer c.connStateMutex.Unlock()
+	return c.conn.LocalAddr()
+}
 
 // RemoteAddr returns the remote address of the QUIC connection.
-func (c *Conn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
+func (c *Conn) RemoteAddr() net.Addr {
+	c.connStateMutex.Lock()
+	defer c.connStateMutex.Unlock()
+	return c.conn.RemoteAddr()
+}
 
 // getPathManager lazily initializes the Conn's pathManagerOutgoing.
 // May create multiple pathManagerOutgoing objects if called concurrently.

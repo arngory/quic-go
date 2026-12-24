@@ -220,6 +220,52 @@ func TestConnectionMigration(t *testing.T) {
 
 // requireConnIDsNotLinkable checks that no connection ID is used on more than one tuple,
 // since this would allow an on-path observer to link the tuples, see section 9.5 of RFC 9000.
+// The connection's state and addresses are read from other goroutines while
+// it switches paths, more than once (for the race detector).
+func TestConnectionMigrationConcurrentState(t *testing.T) {
+	ln, err := quic.Listen(newUDPConnLocalhost(t), getTLSConfig(), getQuicConfig(nil))
+	require.NoError(t, err)
+	defer ln.Close()
+
+	tr := &quic.Transport{Conn: newUDPConnLocalhost(t)}
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := tr.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+	sconn, err := ln.Accept(ctx)
+	require.NoError(t, err)
+	defer sconn.CloseWithError(0, "")
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				conn.ConnectionState()
+				conn.LocalAddr()
+				conn.RemoteAddr()
+			}
+		}
+	}()
+	for range 3 {
+		next := &quic.Transport{Conn: newUDPConnLocalhost(t)}
+		defer next.Close()
+		path, err := conn.AddPath(next)
+		require.NoError(t, err)
+		require.NoError(t, path.Probe(ctx))
+		require.NoError(t, path.Switch())
+		require.Eventually(t, func() bool { return conn.LocalAddr().String() == next.Conn.LocalAddr().String() },
+			5*time.Second, time.Millisecond)
+	}
+	close(stop)
+	<-done
+}
+
 func requireConnIDsNotLinkable(t *testing.T, evs []qlogwriter.Event) {
 	t.Helper()
 
